@@ -2926,7 +2926,7 @@ class HudApp {
             }
             x.c.uniform(x.ref, 'u_anim', [Math.round(x.fan * 100) / 100, Math.round(x.clock * 200) / 200, Math.round(x.surge * 50) / 50, brk]);
             const pbrk = x.prevT && now - x.prevT < 2000 ? Math.round((now - x.prevT) / 2000 * 100) / 100 : -1;
-            x.c.uniform(x.ref, 'u_aux', [Math.round((x.shk || 0) * 50) / 50, pbrk, Math.round((x.prevShk || 0) * 50) / 50, 0]);
+            x.c.uniform(x.ref, 'u_aux', [Math.round((x.shk || 0) * 50) / 50, pbrk, Math.round((x.prevShk || 0) * 50) / 50, isNum(x.gPrev) ? x.gPrev : 0]);
         } else if (w.type === 'vdash') {
             const T = w.tach, q = (v) => Math.round(Math.min(1, Math.max(0, v)) * 400) / 400;
             const frac = (g) => { const v = g && g.signal ? this._raw(g.signal) : null; return isNum(v) ? q((v - g.min) / (g.max - g.min)) : 0; };

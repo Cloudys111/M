@@ -1822,7 +1822,9 @@ const float TX = 380.0;   // the rpm tube: left, top, width, height
 const float TY = 96.0;
 const float TW = 1160.0;
 const float TH = 52.0;
-const float CY = 122.0;   // the tube's centre line
+const float SY = 1.3;     // the tube, its air and the fan are drawn this much bigger (vertically; the fan and mouth grow all round)
+const float TL = 1218.0;  // the tube's real length: a little past the 7 so the last divider sits inside it
+const float CY = 126.0;   // the tube's centre line
 const float GY = 650.0;   // the ground the jet blows toward
 const float IX = 322.0;   // the mouth of the intake
 const float VX = 474.0;   // the blow-off valve
@@ -1848,9 +1850,9 @@ float seg(vec2 p, vec2 a, vec2 b) {
 }
 // the tube: the long body, the trumpet that flares open to the left, and the short nub the valve hangs from
 float tubeD(vec2 p) {
-    float body = sdRB(p, vec2(TX + TW * 0.5, CY), vec2(TW * 0.5, TH * 0.5), 26.0);
+    float body = sdRB(p, vec2(TX + TL * 0.5, CY), vec2(TL * 0.5, TH * 0.5), 26.0);
     float fl = max(abs(p.y - CY) - (44.0 - 18.0 * smoothstep(IX, IX + 100.0, p.x)), max(IX - p.x, p.x - IX - 100.0));
-    float nub = sdRB(p, vec2(VX, 148.0), vec2(22.0, 10.0), 4.0);
+    float nub = sdRB(p, vec2(VX, 144.0), vec2(22.0, 10.0), 4.0);
     return min(min(body, fl), nub);
 }
 // one fan blade at radius r (0..1) and angle a: its distance (px-ish, negative inside), th = the blade's turn
@@ -1944,8 +1946,10 @@ void main() {
     }
 
     // the rev tube
+    vec2 po = p;
+    p = vec2(p.x, CY + (p.y - CY) / SY);   // tube space
     float bd = 9.0;
-    if (p.y < 190.0 && p.x > IX - 4.0 && p.x < 1575.0) bd = tubeD(p);   // everything else skips the tube maths
+    if (p.y < 190.0 && p.x > IX - 4.0 && p.x < 1620.0) bd = tubeD(p);   // everything else skips the tube maths
     if (bd < 2.0) {
         c = over(vec4(0.04, 0.07, 0.16, 0.9 * cov(bd)), c);
         float xe0 = TX + TW * u_rpm;
@@ -1992,18 +1996,13 @@ void main() {
         }
         // 1000 rpm dividers
         float kd = (p.x - TX) / (TW / 7.0);
-        if (kd > 0.0 && kd < 7.0 && p.x > TX - 1.0 && abs(fract(kd + 0.5) - 0.5) * (TW / 7.0) < 1.0 && abs(p.y - CY) < TH * 0.5) c = over(vec4(1.0, 1.0, 1.0, 0.1), c);
+        if (kd > 0.0 && kd < 7.02 && p.x > TX - 1.0 && abs(fract(kd + 0.5) - 0.5) * (TW / 7.0) < 1.0 && abs(p.y - CY) < TH * 0.5) c = over(vec4(1.0, 1.0, 1.0, 0.1), c);
         c = over(vec4(0.78, 0.88, 1.0, 0.8 * cov(abs(bd) - 1.2)), c);
     }
-    // tick marks under the tube, one per 1000 rpm
-    if (p.y > TY + TH + 3.0 && p.y < TY + TH + 9.0) {
-        float kt = (p.x - TX) / (TW / 7.0);
-        if (kt > -0.02 && kt < 7.02 && abs(fract(kt + 0.5) - 0.5) * (TW / 7.0) < 1.0) c = over(vec4(0.6, 0.72, 0.95, 0.5), c);
-    }
-
+    p = po;
     // the fan, just inside the flare: a short glass cylinder with the thick blades turning in it
     {
-        vec2 fq = p - vec2(433.0, CY);
+        vec2 fq = (p - vec2(433.0, CY)) / SY;
         if (abs(fq.x) < 21.0 && abs(fq.y) < 28.0) {
             float w = (2.2 + 37.0 * sg) * af;
             float bl = clamp((w - 26.0) / 16.0, 0.0, 0.45);
@@ -2057,8 +2056,8 @@ void main() {
         }
     }
     // the lip of the trumpet
-    if (p.x < IX + 16.0 && abs(p.y - CY) < 60.0) {
-        float dl = ed(p - vec2(IX, CY), vec2(6.0, 44.0));
+    if (p.x < IX + 16.0 && abs(p.y - CY) < 70.0) {
+        float dl = ed(p - vec2(IX, CY), vec2(6.0, 44.0 * SY));
         c = over(vec4(0.5, 0.75, 1.0, 0.3 * exp(-abs(dl) / 3.0) * step(p.x, IX + 10.0)), c);
         c = over(vec4(0.8, 0.9, 1.0, 0.95 * cov(abs(dl) - 1.4)), c);
     }
@@ -2098,9 +2097,10 @@ void main() {
             float a = atan(d.y, d.x);
             float k = mod(a - 2.35619, 6.28318) / 4.71239;
             if (k <= 1.0) {
-                float seg = step(0.2, fract(k * 40.0));
-                float lit = step(k, u_rpm);
-                vec3 col = mix(vec3(0.18, 0.42, 1.0), vec3(1.0, 0.17, 0.25), k);
+                float kb = k * 8.0;
+                float seg = step(0.07, fract(kb)) * step(fract(kb), 0.93);
+                float lit = step(floor(kb), u_aux.w - 0.5);   // one bar per gear
+                vec3 col = mix(vec3(0.18, 0.42, 1.0), vec3(1.0, 0.17, 0.25), (floor(kb) + 0.5) / 8.0);
                 c = over(vec4(lit > 0.5 ? col : vec3(0.16, 0.2, 0.34), (lit > 0.5 ? 0.95 : 0.55) * seg * cov(abs(r - 86.0) - 5.0)), c);
             }
         }
@@ -2113,7 +2113,7 @@ void main() {
         float tb = abs(p.x - cx) < 30.0 ? sdRB(p, vec2(cx, 360.0), vec2(20.0, 160.0), 20.0) : 9.0;
         if (tb < 2.0) {
             c = over(vec4(0.04, 0.07, 0.16, 0.9 * cov(tb)), c);
-            float ye = 520.0 - 320.0 * val + 1.6 * sin(p.x * 0.18 + t * 2.0 + float(i));
+            float ye = 520.0 - 320.0 * val + (i == 0 ? 1.6 * sin(p.x * 0.18 + t * 2.0) : 0.0);
             if (p.y > ye && tb < 0.0 && val > 0.005) {
                 vec3 col = i == 1 ? mix(vec3(0.5, 0.78, 1.0), vec3(0.16, 0.4, 1.0), (p.y - 200.0) / 320.0) : mix(vec3(1.0, 0.62, 0.15), vec3(1.0, 0.45, 0.1), (p.y - 200.0) / 320.0);
                 c = over(vec4(col, 0.95 * cov(tb + 1.0)), c);
