@@ -1937,9 +1937,10 @@ void main() {
     // rain, three depths
     // about 140 drops (47 per depth), 1.6 times more at the peak surge, each 14..34 px long, speeds 0.8..1.2 of the fall
     float dn = 0.34 * (1.0 + 1.6 * u_anim.z);
-    c = rainLayer(p, 14.0, 0.8, 18.0, 0.16, 1.0, dn, c);
-    c = rainLayer(p, 14.0, 1.0, 24.0, 0.26, 5.0, dn, c);
-    c = rainLayer(p, 14.0, 1.2, 32.0, 0.38, 9.0, dn, c);
+    // long, soft streaks that overlap from one update to the next hide the steps of a slow update rate
+    c = rainLayer(p, 14.0, 0.8, 46.0, 0.12, 1.0, dn, c);
+    c = rainLayer(p, 14.0, 1.0, 60.0, 0.19, 5.0, dn, c);
+    c = rainLayer(p, 14.0, 1.2, 76.0, 0.27, 9.0, dn, c);
 
     bool open = u_hole.z > 0.0;
     float te = u_anim.w >= 0.0 ? u_anim.w * 2.0 : 99.0;

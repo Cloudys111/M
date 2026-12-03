@@ -967,7 +967,7 @@ class HudApp {
         this.started = true;
         this.clients.forEach((c) => c.connect());
         this.tickTimer = setInterval(() => this._guard('tick', () => this._tick()), TICK_MS);
-        this.rainTimer = setInterval(() => this._guard('rain', () => { if (!this.client.ready) return; const nw = Date.now(); this.widgets.forEach((x) => { if (x.w.type === 'rglass') this._update(x, nw, false); }); }), 33);
+        this.rainTimer = setInterval(() => this._guard('rain', () => { if (!this.client.ready) return; const nw = Date.now(); this.widgets.forEach((x) => { if (x.w.type === 'rglass') this._update(x, nw, false); }); }), 80);
         // Auto theme: check for sunrise / sunset once a minute; the status line too
         this.themeTimer = setInterval(() => this._guard('theme check', () => {
             if (this._themeName() !== this.themeName || this._nightDim() !== this.nightOn || this._hudHoliday() !== (this.hudHoliday || null) ||
@@ -2888,7 +2888,7 @@ class HudApp {
             x.rate = (x.rate || 0) + (rate - (x.rate || 0)) * Math.min(1, dt * 5);
             x.surge = (x.surge || 0) + (Math.min(1, Math.max(0, x.rate / 2600)) - (x.surge || 0)) * Math.min(1, dt * 6);
             // the rain's fall distance, wrapped at 3500 px (the shader's three layers fall 1, 0.8 and 0.6 of it)
-            x.rain = ((x.rain || 0) + (700 + (isNum(sp) ? Math.max(0, sp) : 0) * 2) * (1 + x.surge * 0.9) * dt) % 3500;
+            x.rain = ((x.rain || 0) + (380 + (isNum(sp) ? Math.max(0, sp) : 0) * 1.1) * (1 + x.surge * 0.9) * dt) % 3500;
             x.clock = ((x.clock || 0) + dt) % 100;
             // an upshift (a rise in the drive gear) cracks the tube: 0..1 over 2 s, off (-1) after
             const dg = this.car.data();
