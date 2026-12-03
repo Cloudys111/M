@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
-  "name": "Rainglass",
+  "name": "Slipstream",
   "theme": "sportdash",
-  "_about": "Rain falling over a black backdrop with a glass tube of water across the top for the revs (blue low, red high), made for the 1920x660 content layer. One shader draws everything that isn't text (shaders.js rglass): the rain (it leans with the speed and falls faster and thicker while the revs climb quickly), the tube with a small raised opening by the 0, drops that gather under it and fall to the ground, the upshift that cracks the left end of the tube so the water spills out before it zips shut, a ring round the gear that fills with the revs, the speed bar, and fuel and oil tubes. While the Waze map shows inside the theme ('Show Waze map inside the theme', 'mapUp') it is cut see-through over the map ('hole', 'holeInset', 'holeRadius') and the speed moves to the right of it. Fonts and colors are the Sport theme's. Widget reference: shared/hud.js header.",
+  "_about": "Wind and air over a black backdrop with a glass tube across the top for the revs (blue low, red high), made for the 1920x660 content layer. The tube flares open at its left end like a trumpet that catches the wind, with a fan just inside it that spins up the faster the revs climb; a short blow-off valve under it vents a jet of air and a puff of smoke on every upshift, and the screen shakes harder the faster the revs were climbing. With the engine off nothing moves any air. One shader draws everything that isn't text (shaders.js rglass): the air tube, intake, fan, valve and jet, a ring round the gear that fills with the revs, the speed bar, and boost and fuel tubes. While the Waze map shows inside the theme ('Show Waze map inside the theme', 'mapUp') it is cut see-through over the map ('hole', 'holeInset', 'holeRadius') and the speed moves to the right of it. Fonts and colors are the Sport theme's. Widget reference: shared/hud.js header.",
   "widgets": [
     {
       "id": "rain",
@@ -243,6 +243,7 @@
       "w": 600,
       "h": 115,
       "text": "{{speed}}",
+      "rate": 50,
       "font": "s_hero",
       "color": [
         255,
@@ -542,6 +543,7 @@
       "w": 250,
       "h": 68,
       "text": "{{speed}}",
+      "rate": 50,
       "font": "s_speed",
       "color": [
         255,

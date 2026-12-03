@@ -116,15 +116,15 @@
       "key": "hudLayout",
       "label": "Theme (when not by drive mode)",
       "type": "choice",
-      "default": "rainglass",
+      "default": "slipstream",
       "options": [
         [
           "off",
           "Off (BMW's own cluster)"
         ],
         [
-          "rainglass",
-          "Rainglass"
+          "slipstream",
+          "Slipstream"
         ],
         [
           "m",
@@ -201,8 +201,8 @@
           "Off (BMW's own cluster)"
         ],
         [
-          "rainglass",
-          "Rainglass"
+          "slipstream",
+          "Slipstream"
         ],
         [
           "m",
@@ -258,15 +258,15 @@
       "key": "inSport",
       "label": "In Sport",
       "type": "choice",
-      "default": "rainglass",
+      "default": "slipstream",
       "options": [
         [
           "off",
           "Off (BMW's own cluster)"
         ],
         [
-          "rainglass",
-          "Rainglass"
+          "slipstream",
+          "Slipstream"
         ],
         [
           "m",
@@ -329,8 +329,8 @@
           "Off (BMW's own cluster)"
         ],
         [
-          "rainglass",
-          "Rainglass"
+          "slipstream",
+          "Slipstream"
         ],
         [
           "m",
@@ -397,8 +397,8 @@
           "Off (BMW's own cluster)"
         ],
         [
-          "rainglass",
-          "Rainglass"
+          "slipstream",
+          "Slipstream"
         ],
         [
           "m",
@@ -465,8 +465,8 @@
           "Off (BMW's own cluster)"
         ],
         [
-          "rainglass",
-          "Rainglass"
+          "slipstream",
+          "Slipstream"
         ],
         [
           "m",

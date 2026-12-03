@@ -967,7 +967,7 @@ class HudApp {
         this.started = true;
         this.clients.forEach((c) => c.connect());
         this.tickTimer = setInterval(() => this._guard('tick', () => this._tick()), TICK_MS);
-        this.rainTimer = setInterval(() => this._guard('rain', () => { if (!this.client.ready) return; const nw = Date.now(); this.widgets.forEach((x) => { if (x.w.type === 'rglass') this._update(x, nw, false); }); }), 80);
+        this.rainTimer = setInterval(() => this._guard('rain', () => { if (!this.client.ready) return; const nw = Date.now(); this.widgets.forEach((x) => { if (x.w.type === 'rglass') this._update(x, nw, false); }); }), 40);
         // Auto theme: check for sunrise / sunset once a minute; the status line too
         this.themeTimer = setInterval(() => this._guard('theme check', () => {
             if (this._themeName() !== this.themeName || this._nightDim() !== this.nightOn || this._hudHoliday() !== (this.hudHoliday || null) ||
@@ -2248,6 +2248,7 @@ class HudApp {
             c.uniform(ref, 'u_hole', this._hole(w));
             c.uniform(ref, 'u_holeR', [this._holeRadius(w)]);
             c.uniform(ref, 'u_anim', [0, 0, 0, -1]);
+            c.uniform(ref, 'u_aux', [0, 0, 0, 0]);
         } else if (w.type === 'mview') {
             // the left scale's line: the points where its pieces meet (layer px), each piece straight or an arc ("arcs":
             // [centre x, y, radius, sweep radians], radius 0 = straight), and the arc length at each point (the shader
@@ -2886,14 +2887,19 @@ class HudApp {
             const rate = isNum(rpm) && isNum(x.rpmPrev) && dt > 0 ? (rpm - x.rpmPrev) / dt : 0;
             x.rpmPrev = isNum(rpm) ? rpm : null;
             x.rate = (x.rate || 0) + (rate - (x.rate || 0)) * Math.min(1, dt * 5);
-            x.surge = (x.surge || 0) + (Math.min(1, Math.max(0, x.rate / 2600)) - (x.surge || 0)) * Math.min(1, dt * 6);
-            // the rain's fall distance, wrapped at 3500 px (the shader's three layers fall 1, 0.8 and 0.6 of it)
-            x.rain = ((x.rain || 0) + (380 + (isNum(sp) ? Math.max(0, sp) : 0) * 1.1) * (1 + x.surge * 0.9) * dt) % 3500;
+            x.surge = (x.surge || 0) + (Math.min(1, Math.max(0, x.rate / 3800)) - (x.surge || 0)) * Math.min(1, dt * 6);
+            // the intake fan's angle: it idles slowly and spins up the faster the revs climb; with the engine off (under about 250 rpm) it stops and no air moves
+            const afc = isNum(rpm) ? Math.min(1, Math.max(0, (rpm - 250) / 400)) : 0;
+            x.fan = ((x.fan || 0) + (2.2 + 37 * x.surge) * afc * afc * (3 - 2 * afc) * dt) % 6.2831853;
             x.clock = ((x.clock || 0) + dt) % 100;
             // an upshift (a rise in the drive gear) cracks the tube: 0..1 over 2 s, off (-1) after
             const dg = this.car.data();
             const gNow = dg && isNum(dg.gear) && dg.gear > 0 && (dg.stage === 'D' || !dg.stage) ? dg.gear : null;
-            if (gNow !== null && isNum(x.gPrev) && gNow > x.gPrev) x.brkT = now;
+            if (gNow !== null && isNum(x.gPrev) && gNow > x.gPrev) {
+                x.brkT = now;
+                // how hard this upshift was: mostly how fast the revs were climbing, a little how high they were (the shake and the air jet scale with it)
+                x.shk = Math.min(1, Math.max(0, 0.8 * x.surge + 0.2 * Math.min(1, Math.max(0, (isNum(rpm) ? rpm : 0) / 7000))));
+            }
             x.gPrev = gNow;
             const brk = x.brkT && now - x.brkT < 2000 ? Math.round((now - x.brkT) / 2000 * 100) / 100 : -1;
             const tg = [
@@ -2915,7 +2921,8 @@ class HudApp {
                 x.c.uniform(x.ref, 'u_fuel', [vals[2]]);
                 x.c.uniform(x.ref, 'u_oil', [vals[3]]);
             }
-            x.c.uniform(x.ref, 'u_anim', [Math.round(x.rain * 8) / 8, Math.round(x.clock * 20) / 20, Math.round(x.surge * 50) / 50, brk]);
+            x.c.uniform(x.ref, 'u_anim', [Math.round(x.fan * 100) / 100, Math.round(x.clock * 200) / 200, Math.round(x.surge * 50) / 50, brk]);
+            x.c.uniform(x.ref, 'u_aux', [Math.round((x.shk || 0) * 50) / 50, 0, 0, 0]);
         } else if (w.type === 'vdash') {
             const T = w.tach, q = (v) => Math.round(Math.min(1, Math.max(0, v)) * 400) / 400;
             const frac = (g) => { const v = g && g.signal ? this._raw(g.signal) : null; return isNum(v) ? q((v - g.min) / (g.max - g.min)) : 0; };

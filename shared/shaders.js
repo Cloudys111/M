@@ -1793,12 +1793,13 @@ void main() {
 }
 `;
 
-const RGLASS = `// Rainglass in one cluster-render "effect" layer (GLSL ES 1.00): rain falling over a black backdrop (it leans with
-// the speed, falls faster and thickens while the revs climb quickly), a glass tube across the top that fills with
-// water as the revs rise (blue at the low end, red at the high end) with a small raised opening by the 0 that
-// feeds it, drops that gather under the tube and fall to the ground, and on every upshift the left end of the tube
-// cracks and the water spills out, then the crack zips shut. The ring round the gear fills with the revs, a blue
-// bar under the speed fills with the speed (BMW's scale), and two glass tubes on the right hold fuel and oil.
+const RGLASS = `// Slipstream in one cluster-render "effect" layer (GLSL ES 1.00): a glass rev tube across the top that fills with
+// glowing air as the revs rise (blue at the low end, red at the high end). Its left end flares open like a trumpet
+// that catches the wind (curved streaks of air are pulled in) with a fan just inside it that turns faster the
+// quicker the revs climb. A short blow-off valve sits under the tube: on every upshift it opens, the air level dips and
+// refills, a jet of air and a puff of smoke blow out below it, and the whole screen shakes (harder the faster the revs
+// were climbing). With the engine off nothing moves any air. The ring round the gear fills with the revs, a blue bar
+// under the speed fills with the speed (BMW's scale), and two glass tubes on the right hold the boost and the fuel.
 // The map window is cut see-through like the Sport theme's. The geometry is fixed for the 1920 x 660 content layer.
 // v_uv (0,0) is the top-left. The backdrop is pure black: the car brightens dark tints.
 #ifdef GL_FRAGMENT_PRECISION_HIGH
@@ -1812,7 +1813,8 @@ uniform float u_speed;    // 0..1 along BMW's speed scale
 uniform float u_rpm;      // 0..1 of rpmMax
 uniform float u_fuel;     // 0..1 (the right tube)
 uniform float u_oil;      // 0..1 (the left tube: the boost, from hud.js)
-uniform vec4 u_anim;      // rain phase 0..3500 px, time 0..100 s, surge 0..1 (revs climbing fast), spill 0..1 over 2 s (below 0: none)
+uniform vec4 u_anim;      // fan angle 0..6.283 rad, time 0..100 s, surge 0..1 (revs climbing fast), upshift time 0..1 over 2 s (below 0: none)
+uniform vec4 u_aux;       // x: how hard the last upshift was 0..1 (the revs' climb rate), the shake and the jet scale with it
 uniform vec4 u_hole;      // map window x, y, w, h, already inset (w 0 = none)
 uniform float u_holeR;    // the hole's corner radius px
 
@@ -1820,8 +1822,10 @@ const float TX = 380.0;   // the rpm tube: left, top, width, height
 const float TY = 96.0;
 const float TW = 1160.0;
 const float TH = 52.0;
-const float GY = 650.0;   // the ground the water falls to
-const float SX = 424.0;   // where the tube cracks (its left end, inside the water)
+const float CY = 122.0;   // the tube's centre line
+const float GY = 650.0;   // the ground the jet blows toward
+const float IX = 322.0;   // the mouth of the intake
+const float VX = 474.0;   // the blow-off valve
 
 float cov(float d) { return clamp(0.5 - d, 0.0, 1.0); }
 // the backdrop is always opaque (the map hole is cut at the very end), so blending is a plain mix
@@ -1832,85 +1836,32 @@ float sdRB(vec2 p, vec2 c, vec2 hs, float r) {
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
 vec3 tubeCol(float x) { return mix(vec3(0.18, 0.42, 1.0), vec3(1.0, 0.17, 0.25), clamp((x - TX) / TW, 0.0, 1.0)); }
-
-// one depth layer of rain: thin streaks in sheared columns, each with its own phase
-vec4 rainLayer(vec2 p, float cw, float mult, float len, float a, float seed, float dens, vec4 c) {
-    // the preview's physics: mph from the speed scale, lean (2.2 mph + 30) px/s against a fall of (700 + 4 mph) px/s
-    float v8 = u_speed * 8.0;
-    float mph = v8 <= 6.0 ? v8 * 20.0 : 120.0 + (v8 - 6.0) * 40.0;
-    float sg = u_anim.z;
-    float lean = -((mph * 2.2 + 30.0) * (1.0 + sg * 0.6)) / ((700.0 + mph * 4.0) * (1.0 + sg * 0.9));
-    float xs = p.x - lean * p.y;
-    float cell = floor(xs / cw);
-    float h1 = hash(vec2(cell, seed));
-    float h2 = hash(vec2(cell, seed + 7.0));
-    float h3 = hash(vec2(cell, seed + 13.0));
-    if (h3 > dens) return c;
-    float xo = (cell + 0.2 + 0.6 * h1) * cw;
-    float dx = abs(xs - xo) / sqrt(1.0 + lean * lean);
-    float d = mod(u_anim.x * mult + h2 * 700.0 - p.y, 700.0);
-    float L = len * (1.0 + mph / 100.0) * (1.0 + 0.6 * sg);
-    if (d > L) return c;
-    float al = a * (1.0 - d / L) * cov(dx - 0.6);
-    return over(vec4(0.74, 0.87, 1.0, al), c);
+// distance from the ellipse (radii r) round the origin: first-order, so a ring keeps the same thickness all the way round
+float ed(vec2 q, vec2 r) {
+    float k = length(q / r);
+    return (k - 1.0) * k / max(length(q / (r * r)), 0.001);
 }
-
-// the water leaving the crack: it clings to the glass, drops away as a gush that narrows, sways, and the tail breaks into beads
-vec4 spill(vec2 p, float te, vec4 c) {
-    float y = p.y;
-    for (int i = 0; i < 1; i++) {
-        float fi = float(i);
-        float w = 30.0;
-        float xi = SX;
-        float dl = 0.0;
-        float dr = 0.5;
-        float drift = -7.0;
-        float ph = 1.3;
-        float ti = te - dl;
-        if (ti <= 0.0) continue;
-        float cl = min(1.0, ti / 0.03);
-        float head = min(GY, TY + TH + 3.0 + 2900.0 * ti * ti * cl);
-        float tl = ti > dr ? min(GY, TY + TH + 2900.0 * (ti - dr) * (ti - dr)) : TY + TH;
-        float f = clamp((y - TY - TH) / (GY - TY - TH), 0.0, 1.0);
-        float sway = xi + drift * pow(f, 1.3) + sin((y - TY - TH) * 0.018 + u_anim.y * 7.0 + ph) * min(3.5, (y - TY - TH) / 60.0);
-        float hw = w * 0.8 * (0.5 + 0.5 / sqrt(1.0 + (y - TY - TH) / 38.0)) * (1.0 + 0.07 * sin(y * 0.06 + u_anim.y * 16.0 + ph));
-        float dx = abs(p.x - sway);
-        float rf = ti > dr ? min(head, tl + 90.0) : tl;
-        float taper = ti > dr ? clamp((y - rf) / 30.0, 0.0, 1.0) * 0.6 + 0.4 : 1.0;
-        float rib = 0.0;
-        if (y >= rf && y <= head) rib = cov(dx - hw * (y < rf + 30.0 ? taper : 1.0));
-        else if (y > head && y < head + hw * 1.1) rib = cov(length(vec2(dx, y - head)) - hw * 1.05);
-        float bead = 0.0;
-        if (ti > dr && y >= tl && y < min(tl + 90.0, head)) {
-            float k = (y - tl) / 90.0;
-            float bw = hw * (0.5 + 0.5 * k);
-            float bh = bw * (1.5 + (1.0 - k) * 1.2);
-            float yc = y - mod(y - tl, 22.0) + 11.0;
-            bead = cov((length(vec2(dx / bw, (y - yc) / bh)) - 1.0) * bw);
-        }
-        // once the whole stream has landed nothing of it is left on screen
-        if (ti > dr && tl >= GY - 2.0) { rib = 0.0; bead = 0.0; }
-        float m = max(rib, bead);
-        if (m > 0.0 || (y >= rf && y <= head && dx < hw + 14.0 && !(ti > dr && tl >= GY - 2.0))) {
-            vec3 col = tubeCol(sway);
-            vec3 lite = mix(col, vec3(1.0), 0.3);
-            vec3 cc = mix(col, lite, f);
-            float glw = (y >= rf && y <= head) ? exp(-max(dx - hw, 0.0) / 5.0) * 0.28 : 0.0;
-            c = over(vec4(col, glw * (1.0 - m)), c);
-            c = over(vec4(cc, 0.88 * m), c);
-            c = over(vec4(1.0, 1.0, 1.0, 0.5 * m * cov(abs(p.x - (sway - hw * 0.45)) - 1.0)), c);
-        }
-        // the splash where it lands
-        float tHit = sqrt((GY - TY - TH) / 2900.0) + dl;
-        if (te > tHit) {
-            float a = max(0.0, 1.0 - (te - tHit) * 2.2);
-            float rx = 20.0 + (1.0 - a) * 70.0;
-            float ry = 5.0 + (1.0 - a) * 10.0;
-            float d = (length((p - vec2(sway, GY - 8.0)) / vec2(rx, ry)) - 1.0) * ry * 0.8;
-            c = over(vec4(mix(tubeCol(sway), vec3(1.0), 0.45), 0.7 * a * cov(abs(d) - 1.2)), c);
-        }
-    }
-    return c;
+// distance from p to the segment a-b
+float seg(vec2 p, vec2 a, vec2 b) {
+    vec2 pa = p - a, ba = b - a;
+    return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
+}
+// the tube: the long body, the trumpet that flares open to the left, and the short nub the valve hangs from
+float tubeD(vec2 p) {
+    float body = sdRB(p, vec2(TX + TW * 0.5, CY), vec2(TW * 0.5, TH * 0.5), 26.0);
+    float fl = max(abs(p.y - CY) - (44.0 - 18.0 * smoothstep(IX, IX + 100.0, p.x)), max(IX - p.x, p.x - IX - 100.0));
+    float nub = sdRB(p, vec2(VX, 148.0), vec2(22.0, 10.0), 4.0);
+    return min(min(body, fl), nub);
+}
+// one fan blade at radius r (0..1) and angle a: its distance (px-ish, negative inside), th = the blade's turn
+float blade(vec2 q, float th) {
+    vec2 n = vec2(q.x / 12.0, q.y / 25.0);
+    float r = length(n);
+    float u = clamp((r - 0.22) / 0.8, 0.0, 1.0);
+    float ph = atan(n.y, n.x) - th - u * 0.9;
+    float dp = mod(ph + 0.62832, 1.25664) - 0.62832;
+    float d = (abs(dp) - (0.36 - 0.12 * u)) * max(r, 0.3) * 17.0;
+    return max(d, max(0.2 - r, r - 1.02) * 14.0);
 }
 
 void main() {
@@ -1918,210 +1869,191 @@ void main() {
     vec2 p = p0;
     vec4 c = vec4(0.0, 0.0, 0.0, 1.0);
     float t = u_anim.y;
-    if (u_anim.w >= 0.0) {
-        // a slight shake as the gear changes, dying away in a quarter of a second
-        float sh = max(0.0, 1.0 - u_anim.w * 6.5) * 4.0;
-        p += vec2(sin(u_anim.w * 1130.0), cos(u_anim.w * 971.0)) * sh;
+    float te = u_anim.w >= 0.0 ? u_anim.w * 2.0 : 99.0;     // seconds since the upshift
+    float k = u_aux.x;                                       // how hard it was
+    float af = smoothstep(0.03, 0.08, u_rpm);                // 0 with the engine off, 1 from idle up: nothing moves air when the car is off
+    float sg = u_anim.z;
+    bool open = u_hole.z > 0.0;
+    if (te < 1.0) {
+        // the screen shakes on a gear change: harder and longer the faster the revs were climbing
+        float sh = max(0.0, 1.0 - te / (0.18 + 0.3 * k)) * (1.0 + 19.0 * pow(k, 1.15));
+        p += vec2(sin(te * 1130.0), cos(te * 971.0)) * sh;
     }
 
-    // the preview's soft blue glow in the middle and two faint diagonal light bands
+    // the soft blue glow in the middle and two faint diagonal light bands
     {
         float rg = length((p - vec2(960.0, 330.0)) / vec2(900.0, 900.0));
         c = over(vec4(0.07, 0.16, 0.43, 0.3 * (1.0 - smoothstep(0.06, 1.0, rg))), c);
         float dg = p.x + p.y * 0.55;
         c = over(vec4(0.6, 0.75, 1.0, 0.035 * (cov(abs(dg - 560.0) - 55.0) + cov(abs(dg - 1900.0) - 80.0))), c);
     }
-    // rain, three depths
-    // about 140 drops (47 per depth), 1.6 times more at the peak surge, each 14..34 px long, speeds 0.8..1.2 of the fall
-    float dn = 0.34 * (1.0 + 1.6 * u_anim.z);
-    // long, soft streaks that overlap from one update to the next hide the steps of a slow update rate
-    for (int k = 0; k < 2; k++) {
-        float fk = float(k);
-        c = rainLayer(p, 14.0, 0.85 + 0.3 * fk, 52.0 + 24.0 * fk, 0.15 + 0.1 * fk, 1.0 + 8.0 * fk, dn * 1.25, c);
-    }
 
-    bool open = u_hole.z > 0.0;
-    float te = u_anim.w >= 0.0 ? u_anim.w * 2.0 : 99.0;
-    float env = u_anim.w >= 0.0 ? min(1.0, te / 0.06) * (1.0 - clamp((te - 0.8) / 0.55, 0.0, 1.0)) : 0.0;
-    float zip = u_anim.w >= 0.0 ? clamp((te - 0.75) / 0.6, 0.0, 1.0) : 0.0;
-    float grow = min(1.0, te / 0.04);
+    float o = clamp(te / 0.06, 0.0, 1.0) * (1.0 - smoothstep(0.45, 0.65, te));   // the valve's opening
+    float dip = smoothstep(0.0, 0.42, te) * (1.0 - smoothstep(0.85, 1.55, te));    // the air level drops quickly, then refills
 
-    // drops forming under the tube: a bead swells on a neck of water, stretches and pinches off, then falls as a teardrop and splashes
-    if (p.y > TY + TH && p.y < GY + 3.0) {
-        float cx = floor((p.x - TX - 40.0) / 72.0 + 0.5);
-        if (cx >= 0.0 && cx < 16.0) {
-            float h = hash(vec2(cx, 3.0)), h2 = hash(vec2(cx, 9.0));
-            float x0d = TX + 40.0 + cx * 72.0 + (h - 0.5) * 26.0;
-            float dxp = p.x - x0d;
-            float cyc = h < 0.34 ? 1.25 : (h < 0.67 ? 2.0 : 2.5);
-            float ph = fract(t / cyc + h2);
-            float yb = TY + TH;
-            float d = 99.0;
-            float hi = 0.0;
-            if (ph < 0.6) {
-                float g = ph / 0.6;
-                float pinch = smoothstep(0.75, 1.0, g);
-                float r = 2.6 + 3.6 * g * g;
-                float ry = r * (1.15 + 0.6 * pinch);
-                float cy = yb + 2.0 + ry + g * 4.0 + pinch * 3.0;
-                float dBead = length(vec2(dxp / r, (p.y - cy) / ry)) * r - r;
-                // the water clings to the glass: a wide, gently tapering base that blends into the bead
-                float hwn = (r * 0.7 + 4.5 * exp(-(p.y - yb) / 7.0)) * (1.0 - 0.8 * pinch);
-                float dNeck = (p.y > yb - 2.0 && p.y < cy) ? abs(dxp) - hwn : 99.0;
-                float kk = clamp(0.5 + 0.5 * (dNeck - dBead) / 5.0, 0.0, 1.0);
-                d = mix(dNeck, dBead, kk) - 5.0 * kk * (1.0 - kk);
-                hi = cov(length(vec2(dxp + r * 0.35, p.y - cy + ry * 0.3)) - r * 0.22);
-            } else {
-                float q = (ph - 0.6) / 0.4;
-                float cy0 = yb + 2.0 + 3.9 + 4.0 + 4.0 + 3.0;
-                float cy = cy0 + 3200.0 * q * q;
-                float qh = sqrt((GY - 6.0 - cy0) / 3200.0);
-                if (q < qh) {
-                    float r = 3.4;
-                    float L = r * (1.7 + 2.0 * q / qh);
-                    float w = p.y <= cy ? r * pow(clamp((p.y - (cy - L)) / L, 0.0, 1.0), 0.5) : 0.0;
-                    d = p.y <= cy ? (p.y < cy - L ? 99.0 : abs(dxp) - w) : length(vec2(dxp, p.y - cy)) - r;
-                    hi = cov(length(vec2(dxp + 1.1, p.y - cy + 0.5)) - 0.9);
-                } else {
-                    float pr = (q - qh) / (1.0 - qh);
-                    float rx = 4.0 + pr * 22.0;
-                    float dr = (length((p - vec2(x0d, GY - 3.0)) / vec2(rx, rx * 0.28)) - 1.0) * rx * 0.28;
-                    c = over(vec4(0.8, 0.9, 1.0, 0.55 * (1.0 - pr) * cov(abs(dr) - 1.0)), c);
-                }
+    // the jet: thin streaks of air shot down from under the valve, and a soft puff of smoke that spreads out below
+    if (te < 1.3 && p.y > 178.0 && p.y < GY && abs(p.x - VX) < 460.0) {
+        for (int i = 0; i < 8; i++) {
+            float fi = float(i);
+            float h1 = hash(vec2(fi, 51.0)), h2 = hash(vec2(fi, 57.0)), h3 = hash(vec2(fi, 63.0));
+            float life = 0.16 + 0.14 * h1;
+            float age = te - h2 * 0.45;
+            if (age > 0.0 && age < life) {
+                float vx = (h3 - 0.5) * 190.0;
+                vec2 hd = vec2(VX + vx * age * 0.35, 182.0 + (1100.0 + 600.0 * h1) * (0.7 + 0.5 * k) * age);
+                vec2 tl = vec2(hd.x - vx * 0.05, max(182.0, hd.y - (50.0 + 80.0 * h2) * (0.7 + 0.6 * k)));
+                c = over(vec4(0.92, 0.97, 1.0, 0.85 * (1.0 - age / life) * cov(seg(p, hd, tl) - 0.8)), c);
             }
-            c = over(vec4(0.8, 0.9, 1.0, 0.62 * cov(d)), c);
-            c = over(vec4(1.0, 1.0, 1.0, 0.8 * hi), c);
         }
+        // the smoke: a few soft white clouds blown down from the valve, each spreading as it slows, like puffs of air
+        float fade = smoothstep(0.0, 0.08, te) * (1.0 - smoothstep(0.35, 1.25, te)) * (0.6 + 0.4 * k);
+        for (int i = 0; i < 3; i++) {
+            float sp = 1.0 - 0.28 * float(i);
+            vec2 bc = vec2(VX + (float(i) - 1.0) * 9.0 * te, 182.0 + 450.0 * sp * (0.7 + 0.3 * k) * (1.0 - exp(-2.2 * te)));
+            float rb = 22.0 + 125.0 * te * (0.65 + 0.35 * sp);
+            vec2 dq = (p - bc) / vec2(rb, rb * 1.25);
+            c = over(vec4(0.86, 0.95, 1.0, 0.55 * fade * exp(-dot(dq, dq) * 1.6)), c);
+        }
+        // a thin haze where it lands
+        float gl = smoothstep(0.25, 0.55, te) * (1.0 - smoothstep(0.7, 1.3, te)) * exp(-pow((p.x - VX) / (50.0 + 130.0 * te), 2.0)) * exp(-pow((p.y - (GY - 14.0)) / 24.0, 2.0));
+        c = over(vec4(0.8, 0.92, 1.0, 0.2 * gl), c);
     }
-
-    // rain hitting the top of the tube throws up small sparks
-    if (p.y > TY - 36.0 && p.y < TY + 1.0 && p.x > TX && p.x < TX + TW) {
-        float sc = floor((p.x - TX) / 22.0);
-        float sh = hash(vec2(sc, 21.0));
-        if (sh > 0.5) {
-            float ph = fract(t * (0.5 + sh) * (1.0 + 1.6 * u_anim.z) + hash(vec2(sc, 4.0)));
-            for (int k = 0; k < 2; k++) {
-                float fk = float(k) - 0.5;
-                vec2 sp = vec2(TX + (sc + 0.5) * 22.0 + fk * (4.0 + 12.0 * ph), TY - (110.0 * ph - 150.0 * ph * ph) * (0.7 + 0.3 * abs(fk)));
-                c = over(vec4(0.84, 0.93, 1.0, 0.8 * (1.0 - ph) * cov(length(p - sp) - 1.3)), c);
+    // two rings of air spreading out under the valve
+    if (te < 0.8 && p.y > 178.0 && p.y < GY) {
+        for (int i = 0; i < 2; i++) {
+            float kk = (te - 0.12 * float(i)) / 0.5;
+            if (kk > 0.0 && kk < 1.0) {
+                vec2 rr = vec2(18.0 + kk * 130.0, 5.0 + kk * 26.0);
+                float d = ed(p - vec2(VX, 182.0 + kk * 40.0), rr);
+                c = over(vec4(0.84, 0.93, 1.0, 0.8 * (1.0 - kk) * cov(abs(d) - (0.3 + 1.2 * (1.0 - kk)))), c);
             }
         }
     }
-    // the rpm tube
-    float pulse = 0.0;
-    float shine = -1.0;
-    if (u_anim.w >= 0.0) {
-        pulse = max(max(0.0, 1.0 - te * 1.1), te > 1.35 ? max(0.0, 0.7 - (te - 1.35) * 1.1) : 0.0);
-        shine = te * 1.1;
-    }
-    float bd = sdRB(p, vec2(TX + TW * 0.5, TY + TH * 0.5), vec2(TW * 0.5, TH * 0.5), 26.0);
+
+    // the rev tube
+    float bd = tubeD(p);
     if (bd < 2.0) {
         c = over(vec4(0.04, 0.07, 0.16, 0.9 * cov(bd)), c);
-        // on an upshift the water level drains slowly toward the left end (about 0.9 s), then slowly refills
-        float dip = u_anim.w >= 0.0 ? smoothstep(0.0, 0.9, te) * (1.0 - smoothstep(0.95, 1.5, te)) : 0.0;
-        float xe = TX + TW * u_rpm;
-        xe = mix(xe, min(xe, TX + 50.0), 0.9 * dip);
-        float edge = xe + 3.0 * sin(p.y * 0.11 + t * 3.0) + 2.0 * sin(p.y * 0.05 - t * 2.0);
-        if (u_rpm > 0.004 && p.x < edge && bd < 0.0) {
-            float vy = (p.y - TY) / TH;
-            vec3 col = tubeCol(p.x) * (1.2 - 0.5 * vy) * (1.0 + pulse * 0.1);
-            col += vec3(0.5) * exp(-(edge - p.x) / 14.0) * 0.3;
-            // the water runs to the right: soft light bands
-            col += vec3(0.05) * (0.5 + 0.5 * sin(6.28318 * (p.x - t * 119.6) / 119.6 + p.y * 0.1));
-            c = over(vec4(col, 0.95 * cov(bd + 1.0) * clamp((edge - p.x) / 5.0 + 0.2, 0.0, 1.0)), c);
-            // bubbles start just right of the opening and drift to the right at a steady speed, scattered at random (two sizes / depths), wobbling a little
-            for (int k = 0; k < 2; k++) {
-                float cs = k == 0 ? 26.0 : 40.0;
-                float sp = k == 0 ? 119.6 : 78.0;
-                vec2 g = vec2((p.x - t * sp) / cs, (p.y - TY) / cs);
-                vec2 id = floor(g) + vec2(0.0, float(k) * 17.0);
-                float hb = hash(id);
-                if (hb > 0.72) {
-                    vec2 off = vec2(hash(id + 3.0) - 0.5, hash(id + 8.0) - 0.5) * 0.6;
-                    vec2 bp = (fract(g) - 0.5 - off) * cs;
-                    bp.y -= 3.0 * sin(t * 1.6 + hb * 40.0);
-                    float r = (k == 0 ? 1.0 : 1.8) + (k == 0 ? 1.6 : 2.4) * hash(id + 5.0);
-                    c = over(vec4(1.0, 1.0, 1.0, (k == 0 ? 0.5 : 0.28) * cov(length(bp) - r) * smoothstep(446.0, 500.0, p.x)), c);
-                }
+        float xe0 = TX + TW * u_rpm;
+        float xe = mix(xe0, min(xe0, TX + 100.0), 0.9 * dip);
+        if (bd < 0.0 && p.x > IX && af > 0.001) {
+            // the air: a glowing column that goes soft at its front
+            float fa = 0.85 * (1.0 - smoothstep(xe - 40.0, xe + 80.0, p.x));
+            float vy = clamp((p.y - TY) / TH, 0.0, 1.0);
+            vec3 col = tubeCol(min(p.x, xe));
+            // glass shading over the flare and the tube together: a bright top, clear middle, darker underside
+            col = (col + vec3(0.22 * clamp(1.0 - vy * 2.0, 0.0, 1.0))) * (1.0 - 0.5 * clamp(vy - 0.5, 0.0, 0.5));
+            col += vec3(0.5) * exp(-abs(p.x - xe) / 18.0) * 0.12;
+            // fine streaks of air flowing along, quicker with the revs
+            for (int i = 0; i < 2; i++) {
+                float fi = float(i);
+                float row = floor((p.y - 98.0) / 6.0 + fi * 0.5);
+                float h = hash(vec2(row, 3.0 + fi * 11.0));
+                float sp = (120.0 + u_rpm * 350.0 + h * 140.0) * af;
+                float q = mod(p.x - IX - t * sp - h * 500.0, 520.0) - 520.0;
+                float ln = 40.0 + 70.0 * h;
+                float yc = 98.0 + (row + 0.5) * 6.0 - fi * 3.0;
+                if (q > -ln) col += vec3(0.9) * (1.0 + q / ln) * (0.16 + 0.12 * h + 0.1 * sg) * cov(abs(p.y - yc) - 0.7) * step(0.35, h);
             }
-            // upshift fizz: small bubbles pop up along the front of the water and dissolve within a second
-            if (u_anim.w >= 0.0 && te < 1.0) {
-                for (int i = 0; i < 4; i++) {
+            c = over(vec4(col, fa * af * cov(bd + 1.0)), c);
+            // while the level drops the air thins out into drifting smoke between the new level and where it was
+            c = over(vec4(0.8, 0.9, 1.0, 0.5 * dip * (1.0 - dip) * smoothstep(xe - 20.0, xe + 60.0, p.x) * (1.0 - smoothstep(xe0 - 120.0, xe0 + 30.0, p.x)) * (0.45 + 0.55 * sin(p.x * 0.04 - t * 5.0 + p.y * 0.25))), c);
+            // pressure waves: thin curved ripples let go from the front of the air as the valve vents, traveling back toward the intake and fading
+            if (te < 1.2) {
+                float sw = smoothstep(0.0, 0.06, te) * (1.0 - smoothstep(0.5, 1.2, te));
+                for (int i = 0; i < 3; i++) {
                     float fi = float(i);
-                    float h1 = hash(vec2(fi, 31.0)), h2 = hash(vec2(fi, 37.0)), h3 = hash(vec2(fi, 43.0));
-                    float life = 0.45 + 0.55 * h1;
-                    float a = clamp(1.0 - te / life, 0.0, 1.0);
-                    vec2 fp = vec2(xe - 4.0 - h2 * 34.0 - te * 10.0 * h3, TY + 8.0 + h3 * 36.0 - te * (6.0 + 22.0 * h1) * (h2 - 0.3));
-                    float fr = (1.0 + 1.9 * h2) * (0.6 + 0.4 * a);
-                    float ring = cov(abs(length(p - fp) - fr) - 0.6);
-                    c = over(vec4(0.92, 0.97, 1.0, a * (0.35 * cov(length(p - fp) - fr) + 0.6 * ring)), c);
+                    float tw = max(0.0, te - 0.07 * fi);
+                    float xw = xe - 14.0 - tw * 300.0;
+                    float dw = abs(ed(p - vec2(xw, CY), vec2(9.0, 24.0))) - 0.9;
+                    c = over(vec4(0.9, 0.96, 1.0, 0.42 * sw * (1.0 - 0.28 * fi) * cov(dw) * step(p.x, xw + 1.0) * smoothstep(456.0, 500.0, xw)), c);
                 }
             }
+            // the pull toward the valve while it is open
+            if (o > 0.0) c = over(vec4(0.94, 0.98, 1.0, 0.6 * o * exp(-length(p - vec2(VX, 150.0)) / 22.0)), c);
+            // a light sweep along the tube on an upshift
+            if (te < 1.0) c = over(vec4(1.0, 1.0, 1.0, 0.2 * clamp(1.0 - abs(p.x - (IX + te * (TX + TW - IX))) / 120.0, 0.0, 1.0)), c);
+            // a glow where the fan pushes the air in
+            c = over(vec4(0.6, 0.78, 1.0, 0.5 * af * (0.5 + u_rpm) * (0.55 + 0.45 * sin(t * 10.0)) * exp(-length((p - vec2(IX + 30.0, CY)) / vec2(64.0, 50.0)) * 2.2)), c);
         }
-        // glass outline
-        if (shine >= 0.0 && shine <= 1.0) {
-            float sx = TX + shine * TW;
-            c = over(vec4(1.0, 1.0, 1.0, 0.2 * clamp(1.0 - abs(p.x - sx) / 100.0, 0.0, 1.0) * cov(bd + 1.0)), c);
-        }
-        c = over(vec4(0.78, 0.88, 1.0, (0.8 + pulse * 0.12) * cov(abs(bd) - (1.2 + pulse * 0.3))), c);
+        // 1000 rpm dividers
+        float kd = (p.x - TX) / (TW / 7.0);
+        if (kd > 0.0 && kd < 7.0 && p.x > TX - 1.0 && abs(fract(kd + 0.5) - 0.5) * (TW / 7.0) < 1.0 && abs(p.y - CY) < TH * 0.5) c = over(vec4(1.0, 1.0, 1.0, 0.1), c);
+        c = over(vec4(0.78, 0.88, 1.0, 0.8 * cov(abs(bd) - 1.2)), c);
     }
-    // the glow round the tube that flares with the pulse
-    if (pulse > 0.0 && bd > 0.0 && bd < 40.0) c = over(vec4(0.47, 0.67, 1.0, 0.12 * pulse * exp(-bd / (8.0 + 6.0 * pulse))), c);
     // tick marks under the tube, one per 1000 rpm
     if (p.y > TY + TH + 3.0 && p.y < TY + TH + 9.0) {
-        float k = (p.x - TX) / (TW / 7.0);
-        if (k > -0.02 && k < 7.02 && abs(fract(k + 0.5) - 0.5) * (TW / 7.0) < 1.0) c = over(vec4(0.6, 0.72, 0.95, 0.5), c);
+        float kt = (p.x - TX) / (TW / 7.0);
+        if (kt > -0.02 && kt < 7.02 && abs(fract(kt + 0.5) - 0.5) * (TW / 7.0) < 1.0) c = over(vec4(0.6, 0.72, 0.95, 0.5), c);
     }
-    // the small raised opening by the 0: a short collar the rain falls into, and the thin stream it pours into the tube
+
+    // the fan, just inside the flare: a short glass cylinder with the thick blades turning in it
     {
-        float cx = 434.0;
-        float side = abs(p.x - cx);
-        if (p.y > 80.0 && p.y < TY + 4.0 && side < 17.0 - (p.y - 80.0) * 0.35) {
-            float wl = 86.0 + sin(t * 5.0 + p.x * 0.3) * 0.8;
-            c = over(vec4(p.y > wl ? vec3(0.24, 0.47, 1.0) : vec3(0.03, 0.06, 0.14), 0.95), c);
+        vec2 fq = p - vec2(433.0, CY);
+        if (abs(fq.x) < 21.0 && abs(fq.y) < 28.0) {
+            float w = (2.2 + 37.0 * sg) * af;
+            float bl = clamp((w - 26.0) / 16.0, 0.0, 0.45);
+            float al = 1.0 - bl * 0.5;
+            float th = u_anim.x;
+            c = over(vec4(0.012, 0.03, 0.1, 0.93 * step(abs(fq.x), 9.0) * step(abs(fq.y), 24.0)), c);
+            c = over(vec4(0.47, 0.63, 0.9, 0.45 * cov(abs(ed(fq - vec2(8.0, 0.0), vec2(10.0, 25.0))) - 0.9)), c);
+            if (length(vec2(fq.x / 12.0, fq.y / 25.5)) < 1.0) {
+                float db = blade(fq - vec2(6.0, 0.0), th);
+                float dm = min(db, min(blade(fq - vec2(6.0, 0.0), th + 1.2566), min(blade(fq - vec2(6.0, 0.0), th + 2.5133), min(blade(fq - vec2(6.0, 0.0), th + 3.7699), blade(fq - vec2(6.0, 0.0), th + 5.0265)))));
+                c = over(vec4(0.055, 0.13, 0.43, al * cov(dm)), c);
+                float df = blade(fq, th);
+                vec3 fc = mix(vec3(0.8, 0.89, 1.0), vec3(0.37, 0.57, 0.96), clamp((fq.x + 12.0) / 24.0, 0.0, 1.0));
+                c = over(vec4(mix(fc, vec3(0.02, 0.05, 0.16), 0.75 * cov(abs(df) - 0.7)), al * cov(df)), c);
+                c = over(vec4(0.59, 0.75, 0.98, bl * 0.18), c);
+            }
+            c = over(vec4(0.065, 0.14, 0.43, 0.98 * cov(length(vec2((fq.x - 6.0) / 4.5, fq.y / 8.0)) * 4.5 - 4.5)), c);
+            c = over(vec4(0.65, 0.78, 0.97, 0.98 * cov(length(vec2(fq.x / 4.5, fq.y / 8.0)) * 4.5 - 4.5)), c);
+            c = over(vec4(0.16, 0.42, 1.0, cov(length(vec2(fq.x / 1.8, fq.y / 3.2)) * 1.8 - 1.8)), c);
+            c = over(vec4(0.59, 0.73, 0.96, 0.55 * cov(abs(abs(fq.y) - 25.0) - 0.9) * step(abs(fq.x), 8.0)), c);
+            c = over(vec4(0.8, 0.88, 1.0, 0.72 * cov(abs(ed(fq + vec2(8.0, 0.0), vec2(10.0, 25.0))) - 1.0)), c);
         }
-        c = over(vec4(0.84, 0.92, 1.0, 0.95 * cov(abs(side - (17.0 - (p.y - 80.0) * 0.35)) - 1.1) * step(80.0, p.y) * step(p.y, TY + 3.0)), c);
-        c = over(vec4(0.86, 0.93, 1.0, 0.95 * cov(abs(p.y - 79.0) - 2.0) * step(side, 21.0)), c);
     }
-    // the crack along the lower edge of the tube at its left end: it opens, the water pours out, and it zips shut from both ends
-    if (u_anim.w >= 0.0) {
-        const float HALF = 30.0;
-        float yb = TY + TH;
-        float lo = SX - HALF * grow + HALF * zip;
-        float hi = SX + HALF * grow - HALF * zip;
-        // the opening along the edge, and the water gathering on each side of it
-        float opn = (length((p - vec2(SX, yb)) / vec2(max(HALF * 0.7 * grow * (1.0 - zip), 0.1), 9.0 * env + 0.1)) - 1.0) * 6.0;
-        c = over(vec4(mix(tubeCol(SX), vec3(1.0), 0.2), 0.7 * env * cov(opn)), c);
-        for (int k = 0; k < 2; k++) {
-            float sd = k == 0 ? -1.0 : 1.0;
-            float so = (length((p - vec2(SX + sd * 14.0 * grow, yb + 2.0)) / vec2(max(12.0 * env * (1.0 - zip), 0.1), 3.5 * env + 0.1)) - 1.0) * 3.0;
-            c = over(vec4(mix(tubeCol(SX), vec3(1.0), 0.2), 0.6 * env * cov(so)), c);
+
+    // the wind curling into the mouth from the left: curved streaks pulled toward the open end
+    if (af > 0.001 && p.x < IX + 6.0) {
+        float pr = af * clamp(0.18 + u_rpm * 0.7 + sg * 0.5, 0.0, 1.0);
+        for (int i = 0; i < 4; i++) {
+            float fi = float(i);
+            float ph = t * (0.8 + 0.1 * fi) + hash(vec2(fi, 71.0)) * 3.0;
+            float cyc = floor(ph);
+            float s = fract(ph);
+            float hq = hash(vec2(fi + 7.0 * cyc, 77.0));
+            if (hq < pr) {
+                float a = 3.14159 + (hash(vec2(cyc, fi + 83.0)) - 0.5) * 2.1;
+                float D = 90.0 + 140.0 * hash(vec2(cyc, fi + 89.0));
+                vec2 s0 = vec2(max(6.0, IX + cos(a) * D * 1.4), clamp(CY + sin(a) * D * 0.55, 10.0, 650.0));
+                vec2 s1 = vec2(IX + (s0.x - IX) * 0.35, CY + (s0.y - CY) * 0.25);
+                vec2 e = vec2(IX - 14.0, CY);
+                float s2 = s * (0.55 + 0.45 * s);
+                float sb = max(0.0, s2 - 0.24);
+                vec2 ph1 = mix(mix(s0, s1, s2), mix(s1, e, s2), s2);
+                vec2 ph0 = mix(mix(s0, s1, sb), mix(s1, e, sb), sb);
+                c = over(vec4(0.63, 0.8, 1.0, 0.6 * (1.0 - s2 * 0.5) * cov(seg(p, ph0, ph1) - (1.1 - 0.6 * s2))), c);
+            }
         }
-        // the jagged crack with its small branches (cyan glow, white core)
-        if (hi > lo && p.x > lo && p.x < hi && p.y > yb - 32.0 && p.y < yb + 6.0) {
-            float dx = p.x - SX;
-            float yc = yb - 3.0 - abs(sin(dx * 0.21)) * (2.0 + 7.0 * hash(vec2(floor((dx + 30.0) / 10.0), 2.0)));
-            float dd = abs(p.y - yc) * 0.8;
-            float bi = floor((dx + 30.0) / 14.0);
-            float hb = hash(vec2(bi, 11.0));
-            vec2 b0 = vec2(SX - 30.0 + bi * 14.0 + 7.0, yb - 5.0);
-            vec2 b1 = b0 + vec2((hb - 0.5) * 16.0, -(8.0 + 10.0 * hash(vec2(bi, 5.0))));
-            float ph = clamp(dot(p - b0, b1 - b0) / dot(b1 - b0, b1 - b0), 0.0, 1.0);
-            float db = length(p - b0 - (b1 - b0) * ph);
-            dd = min(dd, db);
-            c = over(vec4(0.63, 0.84, 1.0, 0.35 * clamp(1.0 - dd / 7.0, 0.0, 1.0)), c);
-            c = over(vec4(0.94, 0.98, 1.0, 0.95 * cov(dd - 0.9)), c);
-        }
-        // the cyan weld sparks running in from both ends while it seals
-        if (zip > 0.0 && zip < 1.0) {
-            float flick = 0.8 + 0.4 * sin(t * 90.0);
-            float g1 = length(p - vec2(lo, yb - 4.0));
-            float g2 = length(p - vec2(hi, yb - 4.0));
-            float gm = min(g1, g2);
-            c = over(vec4(0.6, 0.9, 1.0, 0.5 * exp(-gm / 7.0)), c);
-            c = over(vec4(0.8, 0.95, 1.0, 0.95 * cov(gm - 4.0 * flick)), c);
-        }
-        if (p.y > TY + TH - 1.0) c = spill(p, te, c);
+    }
+    // the lip of the trumpet
+    {
+        float dl = ed(p - vec2(IX, CY), vec2(6.0, 44.0));
+        c = over(vec4(0.5, 0.75, 1.0, 0.3 * exp(-abs(dl) / 3.0) * step(p.x, IX + 10.0)), c);
+        c = over(vec4(0.8, 0.9, 1.0, 0.95 * cov(abs(dl) - 1.4)), c);
+    }
+    // the blow-off valve: a flange under the nub and a lip that drops open
+    {
+        float gap = o * 9.0;
+        float d1 = sdRB(p, vec2(VX, 161.5), vec2(31.0, 5.5), 4.0);
+        float d2 = sdRB(p, vec2(VX, 171.0 + gap), vec2(26.0, 4.0), 3.0);
+        c = over(vec4(0.5, 0.75, 1.0, 0.25 * exp(-max(min(d1, d2), 0.0) / 5.0)), c);
+        c = over(vec4(0.106, 0.153, 0.251, 0.98 * cov(d2)), c);
+        c = over(vec4(0.78, 0.88, 1.0, 0.9 * cov(abs(d2) - 0.9)), c);
+        c = over(vec4(0.106, 0.153, 0.251, 0.98 * cov(d1)), c);
+        c = over(vec4(0.78, 0.88, 1.0, 0.9 * cov(abs(d1) - 0.9)), c);
+        if (o > 0.0) c = over(vec4(0.92, 0.97, 1.0, 0.8 * o * exp(-length(p - vec2(VX, 172.0 + gap * 0.5)) / 12.0)), c);
     }
 
     // the speed bar under the speed, filling along BMW's scale; while the map shows it moves down to the bottom
