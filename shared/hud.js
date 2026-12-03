@@ -967,6 +967,7 @@ class HudApp {
         this.started = true;
         this.clients.forEach((c) => c.connect());
         this.tickTimer = setInterval(() => this._guard('tick', () => this._tick()), TICK_MS);
+        this.rainTimer = setInterval(() => this._guard('rain', () => { if (!this.client.ready) return; const nw = Date.now(); this.widgets.forEach((x) => { if (x.w.type === 'rglass') this._update(x, nw, false); }); }), 33);
         // Auto theme: check for sunrise / sunset once a minute; the status line too
         this.themeTimer = setInterval(() => this._guard('theme check', () => {
             if (this._themeName() !== this.themeName || this._nightDim() !== this.nightOn || this._hudHoliday() !== (this.hudHoliday || null) ||
@@ -1093,6 +1094,7 @@ class HudApp {
 
     stop() {
         clearInterval(this.tickTimer);
+        clearInterval(this.rainTimer);
         clearInterval(this.themeTimer);
         clearInterval(this.statusTimer);
         clearInterval(this.dmeTimer);
@@ -2241,6 +2243,11 @@ class HudApp {
             c.uniform(ref, 'u_strip', w.strip);
             c.uniform(ref, 'u_topEnd', [w.topEnd]);
             c.uniform(ref, 'u_road', w.road ? [w.road[0], w.road[1], 0, 1] : [0, 1, 0, 0]);
+        } else if (w.type === 'rglass') {
+            c.uniform(ref, 'u_size', [w.w, w.h]);
+            c.uniform(ref, 'u_hole', this._hole(w));
+            c.uniform(ref, 'u_holeR', [this._holeRadius(w)]);
+            c.uniform(ref, 'u_anim', [0, 0, 0, -1]);
         } else if (w.type === 'mview') {
             // the left scale's line: the points where its pieces meet (layer px), each piece straight or an arc ("arcs":
             // [centre x, y, radius, sweep radians], radius 0 = straight), and the arc length at each point (the shader
@@ -2646,7 +2653,7 @@ class HudApp {
         this.flash = flashing ? Math.floor(now / 62.5) % 2 === 0 : false;
         // the count-in's latched flash: the shift bars and arcs flash with it at 5 Hz (shift_cue.js)
         if (!flashing && this._countIn() && this.cue.now.shift) this.flash = this.cue.blink(now);
-        this.widgets.forEach((x) => this._guard('widget ' + x.w.id, () => this._update(x, now, false)));
+        this.widgets.forEach((x) => { if (x.w.type !== 'rglass') this._guard('widget ' + x.w.id, () => this._update(x, now, false)); });
     }
 
     /** This drive's distance and moving time (the car's own data only; standing still doesn't count). */
@@ -2867,6 +2874,48 @@ class HudApp {
             x.c.uniform(x.ref, 'u_rpm', [vals[1]]);
             x.c.uniform(x.ref, 'u_fuel', [vals[2]]);
             x.c.uniform(x.ref, 'u_oil', [vals[3]]);
+        } else if (w.type === 'rglass') {
+            const us = this.setting('units') === 'us';
+            // the left tube shows the boost (0..1.4 bar); it travels in the "oil" slot as 50 + 100 x the fraction
+            const bst = this._raw('boost');
+            const sp = this._raw('speed'), rpm = this._raw('rpm'), fuel = this._raw('fuel'), oil = isNum(bst) ? 50 + Math.max(0, bst) / 1.4 * 100 : null;
+            const q = (v) => Math.round(Math.min(1, Math.max(0, v)) * 500) / 500;
+            const dt = x.aT ? Math.min(0.25, (now - x.aT) / 1000) : 0;
+            x.aT = now;
+            // how fast the revs climb (rpm per second) -> 0..1 "surge": more rain, falling faster
+            const rate = isNum(rpm) && isNum(x.rpmPrev) && dt > 0 ? (rpm - x.rpmPrev) / dt : 0;
+            x.rpmPrev = isNum(rpm) ? rpm : null;
+            x.rate = (x.rate || 0) + (rate - (x.rate || 0)) * Math.min(1, dt * 5);
+            x.surge = (x.surge || 0) + (Math.min(1, Math.max(0, x.rate / 2600)) - (x.surge || 0)) * Math.min(1, dt * 6);
+            // the rain's fall distance, wrapped at 3500 px (the shader's three layers fall 1, 0.8 and 0.6 of it)
+            x.rain = ((x.rain || 0) + (700 + (isNum(sp) ? Math.max(0, sp) : 0) * 2) * (1 + x.surge * 0.9) * dt) % 3500;
+            x.clock = ((x.clock || 0) + dt) % 100;
+            // an upshift (a rise in the drive gear) cracks the tube: 0..1 over 2 s, off (-1) after
+            const dg = this.car.data();
+            const gNow = dg && isNum(dg.gear) && dg.gear > 0 && (dg.stage === 'D' || !dg.stage) ? dg.gear : null;
+            if (gNow !== null && isNum(x.gPrev) && gNow > x.gPrev) x.brkT = now;
+            x.gPrev = gNow;
+            const brk = x.brkT && now - x.brkT < 2000 ? Math.round((now - x.brkT) / 2000 * 100) / 100 : -1;
+            const tg = [
+                isNum(sp) ? scaleFrac(us ? sp * 0.621371 : sp, SPEED_SCALE[us ? 'us' : 'metric']) : 0,
+                isNum(rpm) ? rpm / (w.rpmMax || 8000) : 0,
+                isNum(fuel) ? fuel : 0,
+                isNum(oil) ? (oil - 50) / 100 : 0,
+            ];
+            // glide to the new values (about 0.1 s) so the water and the bar move smoothly between data updates
+            const kk = x.sm ? 1 - Math.exp(-dt / 0.1) : 1;
+            x.sm = x.sm ? x.sm.map((v, i) => v + (tg[i] - v) * (i < 2 ? kk : 1)) : tg.slice();
+            const qf = (v) => Math.round(Math.min(1, Math.max(0, v)) * 2000) / 2000;
+            const vals = x.sm.map(qf);
+            const key = vals.join('|');
+            if (force || key !== x.last) {
+                x.last = key;
+                x.c.uniform(x.ref, 'u_speed', [vals[0]]);
+                x.c.uniform(x.ref, 'u_rpm', [vals[1]]);
+                x.c.uniform(x.ref, 'u_fuel', [vals[2]]);
+                x.c.uniform(x.ref, 'u_oil', [vals[3]]);
+            }
+            x.c.uniform(x.ref, 'u_anim', [Math.round(x.rain * 8) / 8, Math.round(x.clock * 20) / 20, Math.round(x.surge * 50) / 50, brk]);
         } else if (w.type === 'vdash') {
             const T = w.tach, q = (v) => Math.round(Math.min(1, Math.max(0, v)) * 400) / 400;
             const frac = (g) => { const v = g && g.signal ? this._raw(g.signal) : null; return isNum(v) ? q((v - g.min) / (g.max - g.min)) : 0; };

@@ -116,15 +116,15 @@
       "key": "hudLayout",
       "label": "Theme (when not by drive mode)",
       "type": "choice",
-      "default": "gt3",
+      "default": "rainglass",
       "options": [
         [
           "off",
           "Off (BMW's own cluster)"
         ],
         [
-          "gt3",
-          "GT3"
+          "rainglass",
+          "Rainglass"
         ],
         [
           "m",
@@ -201,8 +201,8 @@
           "Off (BMW's own cluster)"
         ],
         [
-          "gt3",
-          "GT3"
+          "rainglass",
+          "Rainglass"
         ],
         [
           "m",
@@ -258,15 +258,15 @@
       "key": "inSport",
       "label": "In Sport",
       "type": "choice",
-      "default": "gt3",
+      "default": "rainglass",
       "options": [
         [
           "off",
           "Off (BMW's own cluster)"
         ],
         [
-          "gt3",
-          "GT3"
+          "rainglass",
+          "Rainglass"
         ],
         [
           "m",
@@ -329,8 +329,8 @@
           "Off (BMW's own cluster)"
         ],
         [
-          "gt3",
-          "GT3"
+          "rainglass",
+          "Rainglass"
         ],
         [
           "m",
@@ -397,8 +397,8 @@
           "Off (BMW's own cluster)"
         ],
         [
-          "gt3",
-          "GT3"
+          "rainglass",
+          "Rainglass"
         ],
         [
           "m",
@@ -465,8 +465,8 @@
           "Off (BMW's own cluster)"
         ],
         [
-          "gt3",
-          "GT3"
+          "rainglass",
+          "Rainglass"
         ],
         [
           "m",

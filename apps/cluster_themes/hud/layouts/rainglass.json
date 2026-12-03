@@ -1,0 +1,1052 @@
+{
+  "schemaVersion": 2,
+  "name": "Rainglass",
+  "theme": "sportdash",
+  "_about": "Rain falling over a black backdrop with a glass tube of water across the top for the revs (blue low, red high), made for the 1920x660 content layer. One shader draws everything that isn't text (shaders.js rglass): the rain (it leans with the speed and falls faster and thicker while the revs climb quickly), the tube with a small raised opening by the 0, drops that gather under it and fall to the ground, the upshift that cracks the left end of the tube so the water spills out before it zips shut, a ring round the gear that fills with the revs, the speed bar, and fuel and oil tubes. While the Waze map shows inside the theme ('Show Waze map inside the theme', 'mapUp') it is cut see-through over the map ('hole', 'holeInset', 'holeRadius') and the speed moves to the right of it. Fonts and colors are the Sport theme's. Widget reference: shared/hud.js header.",
+  "widgets": [
+    {
+      "id": "rain",
+      "type": "rglass",
+      "class": "content",
+      "z": 1,
+      "x": 0,
+      "y": 0,
+      "w": 1920,
+      "h": 660,
+      "rpmMax": 7000,
+      "hole": [
+        660,
+        176,
+        600,
+        404
+      ],
+      "holeWhen": "mapUp",
+      "holeInset": 10,
+      "holeRadius": 70
+    },
+    {
+      "id": "rpm0",
+      "type": "text",
+      "z": 5,
+      "x": 350,
+      "y": 58,
+      "w": 60,
+      "h": 27,
+      "text": "0",
+      "font": "s_scale",
+      "color": "spink",
+      "align": "center",
+      "near": [
+        "rpm",
+        0
+      ],
+      "nearColor": [
+        255,
+        255,
+        255,
+        255
+      ]
+    },
+    {
+      "id": "rpm1",
+      "type": "text",
+      "z": 5,
+      "x": 516,
+      "y": 58,
+      "w": 60,
+      "h": 27,
+      "text": "1",
+      "font": "s_scale",
+      "color": "spink",
+      "align": "center",
+      "near": [
+        "rpm",
+        1
+      ],
+      "nearColor": [
+        255,
+        255,
+        255,
+        255
+      ]
+    },
+    {
+      "id": "rpm2",
+      "type": "text",
+      "z": 5,
+      "x": 681,
+      "y": 58,
+      "w": 60,
+      "h": 27,
+      "text": "2",
+      "font": "s_scale",
+      "color": "spink",
+      "align": "center",
+      "near": [
+        "rpm",
+        2
+      ],
+      "nearColor": [
+        255,
+        255,
+        255,
+        255
+      ]
+    },
+    {
+      "id": "rpm3",
+      "type": "text",
+      "z": 5,
+      "x": 847,
+      "y": 58,
+      "w": 60,
+      "h": 27,
+      "text": "3",
+      "font": "s_scale",
+      "color": "spink",
+      "align": "center",
+      "near": [
+        "rpm",
+        3
+      ],
+      "nearColor": [
+        255,
+        255,
+        255,
+        255
+      ]
+    },
+    {
+      "id": "rpm4",
+      "type": "text",
+      "z": 5,
+      "x": 1013,
+      "y": 58,
+      "w": 60,
+      "h": 27,
+      "text": "4",
+      "font": "s_scale",
+      "color": "spink",
+      "align": "center",
+      "near": [
+        "rpm",
+        4
+      ],
+      "nearColor": [
+        255,
+        255,
+        255,
+        255
+      ]
+    },
+    {
+      "id": "rpm5",
+      "type": "text",
+      "z": 5,
+      "x": 1179,
+      "y": 58,
+      "w": 60,
+      "h": 27,
+      "text": "5",
+      "font": "s_scale",
+      "color": "spink",
+      "align": "center",
+      "near": [
+        "rpm",
+        5
+      ],
+      "nearColor": [
+        255,
+        255,
+        255,
+        255
+      ]
+    },
+    {
+      "id": "rpm6",
+      "type": "text",
+      "z": 5,
+      "x": 1344,
+      "y": 58,
+      "w": 60,
+      "h": 27,
+      "text": "6",
+      "font": "s_scale",
+      "color": "spink",
+      "align": "center",
+      "near": [
+        "rpm",
+        6
+      ],
+      "nearColor": [
+        255,
+        255,
+        255,
+        255
+      ]
+    },
+    {
+      "id": "rpm7",
+      "type": "text",
+      "z": 5,
+      "x": 1510,
+      "y": 58,
+      "w": 60,
+      "h": 27,
+      "text": "7",
+      "font": "s_scale",
+      "color": "spink",
+      "align": "center",
+      "near": [
+        "rpm",
+        7
+      ],
+      "nearColor": [
+        255,
+        255,
+        255,
+        255
+      ]
+    },
+    {
+      "id": "rpm_cap",
+      "type": "text",
+      "z": 5,
+      "x": 1556,
+      "y": 106,
+      "w": 200,
+      "h": 29,
+      "text": "1/min x 1000",
+      "font": "s_unit",
+      "color": "sred",
+      "align": "left"
+    },
+    {
+      "id": "badge",
+      "type": "text",
+      "z": 5,
+      "x": 100,
+      "y": 104,
+      "w": 250,
+      "h": 29,
+      "text": "{{badge}}",
+      "font": "s_unit",
+      "color": "dim",
+      "align": "left"
+    },
+    {
+      "id": "speed",
+      "type": "text",
+      "z": 5,
+      "x": 660,
+      "y": 196,
+      "w": 600,
+      "h": 115,
+      "text": "{{speed}}",
+      "font": "s_hero",
+      "color": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "align": "center",
+      "toggle": "!mapUp"
+    },
+    {
+      "id": "speed_unit",
+      "type": "text",
+      "z": 5,
+      "x": 900,
+      "y": 158,
+      "w": 120,
+      "h": 29,
+      "text": "{{u:speedLc}}",
+      "font": "s_unit",
+      "color": "sblue",
+      "align": "center",
+      "toggle": "!mapUp"
+    },
+    {
+      "id": "spd0",
+      "type": "text",
+      "z": 5,
+      "x": 420,
+      "y": 494,
+      "w": 120,
+      "h": 27,
+      "text": "{{spd:0}}",
+      "font": "s_scale",
+      "color": "sblue",
+      "align": "center",
+      "near": [
+        "speed",
+        0
+      ],
+      "nearColor": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "toggle": "!mapUp"
+    },
+    {
+      "id": "spd1",
+      "type": "text",
+      "z": 5,
+      "x": 540,
+      "y": 494,
+      "w": 120,
+      "h": 27,
+      "text": "{{spd:1}}",
+      "font": "s_scale",
+      "color": "sblue",
+      "align": "center",
+      "near": [
+        "speed",
+        1
+      ],
+      "nearColor": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "toggle": "!mapUp"
+    },
+    {
+      "id": "spd2",
+      "type": "text",
+      "z": 5,
+      "x": 660,
+      "y": 494,
+      "w": 120,
+      "h": 27,
+      "text": "{{spd:2}}",
+      "font": "s_scale",
+      "color": "sblue",
+      "align": "center",
+      "near": [
+        "speed",
+        2
+      ],
+      "nearColor": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "toggle": "!mapUp"
+    },
+    {
+      "id": "spd3",
+      "type": "text",
+      "z": 5,
+      "x": 780,
+      "y": 494,
+      "w": 120,
+      "h": 27,
+      "text": "{{spd:3}}",
+      "font": "s_scale",
+      "color": "sblue",
+      "align": "center",
+      "near": [
+        "speed",
+        3
+      ],
+      "nearColor": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "toggle": "!mapUp"
+    },
+    {
+      "id": "spd4",
+      "type": "text",
+      "z": 5,
+      "x": 900,
+      "y": 494,
+      "w": 120,
+      "h": 27,
+      "text": "{{spd:4}}",
+      "font": "s_scale",
+      "color": "sblue",
+      "align": "center",
+      "near": [
+        "speed",
+        4
+      ],
+      "nearColor": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "toggle": "!mapUp"
+    },
+    {
+      "id": "spd5",
+      "type": "text",
+      "z": 5,
+      "x": 1020,
+      "y": 494,
+      "w": 120,
+      "h": 27,
+      "text": "{{spd:5}}",
+      "font": "s_scale",
+      "color": "sblue",
+      "align": "center",
+      "near": [
+        "speed",
+        5
+      ],
+      "nearColor": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "toggle": "!mapUp"
+    },
+    {
+      "id": "spd6",
+      "type": "text",
+      "z": 5,
+      "x": 1140,
+      "y": 494,
+      "w": 120,
+      "h": 27,
+      "text": "{{spd:6}}",
+      "font": "s_scale",
+      "color": "sblue",
+      "align": "center",
+      "near": [
+        "speed",
+        6
+      ],
+      "nearColor": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "toggle": "!mapUp"
+    },
+    {
+      "id": "spd7",
+      "type": "text",
+      "z": 5,
+      "x": 1260,
+      "y": 494,
+      "w": 120,
+      "h": 27,
+      "text": "{{spd:7}}",
+      "font": "s_scale",
+      "color": "sblue",
+      "align": "center",
+      "near": [
+        "speed",
+        7
+      ],
+      "nearColor": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "toggle": "!mapUp"
+    },
+    {
+      "id": "spd8",
+      "type": "text",
+      "z": 5,
+      "x": 1380,
+      "y": 494,
+      "w": 120,
+      "h": 27,
+      "text": "{{spd:8}}",
+      "font": "s_scale",
+      "color": "sblue",
+      "align": "center",
+      "near": [
+        "speed",
+        8
+      ],
+      "nearColor": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "toggle": "!mapUp"
+    },
+    {
+      "id": "gear",
+      "type": "text",
+      "z": 5,
+      "x": 120,
+      "y": 312,
+      "w": 200,
+      "h": 65,
+      "text": "{{gearnum}}",
+      "font": "s_gear",
+      "color": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "align": "center",
+      "hotWhen": "now"
+    },
+    {
+      "id": "gearm",
+      "type": "text",
+      "z": 5,
+      "x": 120,
+      "y": 278,
+      "w": 200,
+      "h": 29,
+      "text": "{{gearM}}",
+      "font": "s_unit",
+      "color": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "align": "center"
+    },
+    {
+      "id": "mode",
+      "type": "text",
+      "z": 5,
+      "x": 120,
+      "y": 440,
+      "w": 200,
+      "h": 29,
+      "text": "{{mode}}",
+      "font": "s_label",
+      "color": "dim",
+      "align": "center"
+    },
+    {
+      "id": "mspeed",
+      "type": "text",
+      "z": 5,
+      "x": 1330,
+      "y": 262,
+      "w": 250,
+      "h": 68,
+      "text": "{{speed}}",
+      "font": "s_speed",
+      "color": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "align": "center",
+      "toggle": "mapUp"
+    },
+    {
+      "id": "mspeed_unit",
+      "type": "text",
+      "z": 5,
+      "x": 1415,
+      "y": 335,
+      "w": 80,
+      "h": 29,
+      "text": "{{u:speedLc}}",
+      "font": "s_unit",
+      "color": "sblue",
+      "align": "center",
+      "toggle": "mapUp"
+    },
+    {
+      "id": "fuel_icon",
+      "type": "icon",
+      "icon": "fuel",
+      "z": 5,
+      "x": 1747,
+      "y": 538,
+      "w": 26,
+      "h": 30,
+      "color": "dim"
+    },
+    {
+      "id": "oil_icon",
+      "type": "icon",
+      "icon": "gauge",
+      "z": 5,
+      "x": 1632,
+      "y": 538,
+      "w": 36,
+      "h": 32,
+      "color": "dim"
+    },
+    {
+      "id": "boost",
+      "type": "text",
+      "z": 5,
+      "x": 1600,
+      "y": 584,
+      "w": 92,
+      "h": 26,
+      "text": "{{boost}}",
+      "font": "s_unit",
+      "color": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "align": "right"
+    },
+    {
+      "id": "boost_unit",
+      "type": "text",
+      "z": 5,
+      "x": 1698,
+      "y": 584,
+      "w": 60,
+      "h": 29,
+      "text": "{{u:boost}}",
+      "font": "s_unit",
+      "color": "dim",
+      "align": "left"
+    },
+    {
+      "id": "oilt_icon",
+      "type": "icon",
+      "icon": "oilcan",
+      "z": 5,
+      "x": 836,
+      "y": 630,
+      "w": 34,
+      "h": 22,
+      "color": "dim",
+      "toggle": "!mapUp"
+    },
+    {
+      "id": "moil",
+      "type": "text",
+      "z": 5,
+      "x": 874,
+      "y": 626,
+      "w": 116,
+      "h": 26,
+      "text": "{{oil}}",
+      "font": "s_val",
+      "color": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "align": "right",
+      "toggle": "!mapUp"
+    },
+    {
+      "id": "moil_unit",
+      "type": "text",
+      "z": 5,
+      "x": 996,
+      "y": 626,
+      "w": 36,
+      "h": 29,
+      "text": "{{u:temp}}",
+      "font": "s_unit",
+      "color": "dim",
+      "align": "left",
+      "toggle": "!mapUp"
+    },
+    {
+      "id": "mspd0",
+      "type": "text",
+      "z": 5,
+      "x": 420,
+      "y": 617,
+      "w": 120,
+      "h": 27,
+      "text": "{{spd:0}}",
+      "font": "s_scale",
+      "color": "sblue",
+      "align": "center",
+      "near": [
+        "speed",
+        0
+      ],
+      "nearColor": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "toggle": "mapUp"
+    },
+    {
+      "id": "mspd1",
+      "type": "text",
+      "z": 5,
+      "x": 540,
+      "y": 617,
+      "w": 120,
+      "h": 27,
+      "text": "{{spd:1}}",
+      "font": "s_scale",
+      "color": "sblue",
+      "align": "center",
+      "near": [
+        "speed",
+        1
+      ],
+      "nearColor": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "toggle": "mapUp"
+    },
+    {
+      "id": "mspd2",
+      "type": "text",
+      "z": 5,
+      "x": 660,
+      "y": 617,
+      "w": 120,
+      "h": 27,
+      "text": "{{spd:2}}",
+      "font": "s_scale",
+      "color": "sblue",
+      "align": "center",
+      "near": [
+        "speed",
+        2
+      ],
+      "nearColor": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "toggle": "mapUp"
+    },
+    {
+      "id": "mspd3",
+      "type": "text",
+      "z": 5,
+      "x": 780,
+      "y": 617,
+      "w": 120,
+      "h": 27,
+      "text": "{{spd:3}}",
+      "font": "s_scale",
+      "color": "sblue",
+      "align": "center",
+      "near": [
+        "speed",
+        3
+      ],
+      "nearColor": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "toggle": "mapUp"
+    },
+    {
+      "id": "mspd4",
+      "type": "text",
+      "z": 5,
+      "x": 900,
+      "y": 617,
+      "w": 120,
+      "h": 27,
+      "text": "{{spd:4}}",
+      "font": "s_scale",
+      "color": "sblue",
+      "align": "center",
+      "near": [
+        "speed",
+        4
+      ],
+      "nearColor": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "toggle": "mapUp"
+    },
+    {
+      "id": "mspd5",
+      "type": "text",
+      "z": 5,
+      "x": 1020,
+      "y": 617,
+      "w": 120,
+      "h": 27,
+      "text": "{{spd:5}}",
+      "font": "s_scale",
+      "color": "sblue",
+      "align": "center",
+      "near": [
+        "speed",
+        5
+      ],
+      "nearColor": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "toggle": "mapUp"
+    },
+    {
+      "id": "mspd6",
+      "type": "text",
+      "z": 5,
+      "x": 1140,
+      "y": 617,
+      "w": 120,
+      "h": 27,
+      "text": "{{spd:6}}",
+      "font": "s_scale",
+      "color": "sblue",
+      "align": "center",
+      "near": [
+        "speed",
+        6
+      ],
+      "nearColor": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "toggle": "mapUp"
+    },
+    {
+      "id": "mspd7",
+      "type": "text",
+      "z": 5,
+      "x": 1260,
+      "y": 617,
+      "w": 120,
+      "h": 27,
+      "text": "{{spd:7}}",
+      "font": "s_scale",
+      "color": "sblue",
+      "align": "center",
+      "near": [
+        "speed",
+        7
+      ],
+      "nearColor": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "toggle": "mapUp"
+    },
+    {
+      "id": "mspd8",
+      "type": "text",
+      "z": 5,
+      "x": 1380,
+      "y": 617,
+      "w": 120,
+      "h": 27,
+      "text": "{{spd:8}}",
+      "font": "s_scale",
+      "color": "sblue",
+      "align": "center",
+      "near": [
+        "speed",
+        8
+      ],
+      "nearColor": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "toggle": "mapUp"
+    },
+    {
+      "id": "moilt_icon",
+      "type": "icon",
+      "icon": "oilcan",
+      "z": 5,
+      "x": 104,
+      "y": 520,
+      "w": 34,
+      "h": 22,
+      "color": "dim",
+      "toggle": "mapUp"
+    },
+    {
+      "id": "moil_l",
+      "type": "text",
+      "z": 5,
+      "x": 138,
+      "y": 516,
+      "w": 90,
+      "h": 26,
+      "text": "{{oil}}",
+      "font": "s_val",
+      "color": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "align": "right",
+      "toggle": "mapUp"
+    },
+    {
+      "id": "moil_lu",
+      "type": "text",
+      "z": 5,
+      "x": 234,
+      "y": 516,
+      "w": 36,
+      "h": 29,
+      "text": "{{u:temp}}",
+      "font": "s_unit",
+      "color": "dim",
+      "align": "left",
+      "toggle": "mapUp"
+    },
+    {
+      "id": "strip_cover_l",
+      "type": "fill",
+      "class": "content",
+      "z": 0,
+      "x": 0,
+      "y": 660,
+      "w": 1380,
+      "h": 60,
+      "color": "bg",
+      "stripRow": "l"
+    },
+    {
+      "id": "strip_cover_r",
+      "type": "fill",
+      "class": "content",
+      "z": 0,
+      "x": 1460,
+      "y": 660,
+      "w": 460,
+      "h": 60,
+      "color": "bg",
+      "stripRow": "r"
+    },
+    {
+      "id": "strip_time",
+      "type": "text",
+      "z": 3,
+      "x": 144,
+      "y": 678,
+      "w": 124,
+      "h": 26,
+      "text": "{{time}}",
+      "font": "s_val",
+      "color": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "align": "right",
+      "stripRow": "l"
+    },
+    {
+      "id": "strip_ampm",
+      "type": "text",
+      "z": 3,
+      "x": 274,
+      "y": 676,
+      "w": 35,
+      "h": 29,
+      "text": "{{ampmLc}}",
+      "font": "s_unit",
+      "color": "dim",
+      "align": "left",
+      "stripRow": "l"
+    },
+    {
+      "id": "strip_range",
+      "type": "text",
+      "z": 3,
+      "x": 874,
+      "y": 678,
+      "w": 116,
+      "h": 26,
+      "text": "{{range}}",
+      "font": "s_val",
+      "color": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "align": "right",
+      "stripRow": "l"
+    },
+    {
+      "id": "strip_range_u",
+      "type": "text",
+      "z": 3,
+      "x": 996,
+      "y": 676,
+      "w": 36,
+      "h": 29,
+      "text": "{{u:distLc}}",
+      "font": "s_unit",
+      "color": "dim",
+      "align": "left",
+      "stripRow": "l"
+    },
+    {
+      "id": "strip_out",
+      "type": "text",
+      "z": 3,
+      "x": 1646,
+      "y": 678,
+      "w": 80,
+      "h": 26,
+      "text": "{{ambient}}",
+      "font": "s_val",
+      "color": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "align": "right",
+      "stripRow": "r"
+    },
+    {
+      "id": "strip_out_u",
+      "type": "text",
+      "z": 3,
+      "x": 1732,
+      "y": 676,
+      "w": 27,
+      "h": 29,
+      "text": "{{u:temp}}",
+      "font": "s_unit",
+      "color": "dim",
+      "align": "left",
+      "stripRow": "r"
+    }
+  ]
+}

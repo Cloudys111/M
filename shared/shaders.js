@@ -889,7 +889,11 @@ vec4 bar(vec2 p, vec4 s, float val, float zones, vec4 c) {
 }
 
 void main() {
-    vec2 p = v_uv * u_size;
+    vec2 p0 = v_uv * u_size;
+    vec2 p = p0;
+    // a slight shake as the gear changes: u_spark is 1 at the shift, so the first quarter second jitters and dies away
+    float shk = max(0.0, (u_spark - 0.7) * 3.4) * 4.5;
+    if (shk > 0.0) p += vec2(sin(u_spark * 1130.0), cos(u_spark * 971.0)) * shk;
     vec2 pm = vec2(u_size.x - p.x, p.y);
     vec4 c = vec4(0.0, 0.0, 0.0, 1.0);
 
@@ -899,9 +903,9 @@ void main() {
     // oil bars come off while it is open (they ran across the map, car photos Nov 7 2026), the bottom strip stays
     if (u_hole.z > 0.0) {
         vec2 hs = u_hole.zw * 0.5;
-        vec2 q = abs(p - (u_hole.xy + hs)) - (hs - vec2(u_holeR));
+        vec2 q = abs(p0 - (u_hole.xy + hs)) - (hs - vec2(u_holeR));
         float hd = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - u_holeR;
-        c.a *= clamp(hd + 0.5, 0.0, 1.0);
+        c.a *= smoothstep(-48.0, 0.0, hd);          // the map fades in out of black over 48 px (BMW's own map view does this)
     } else {
         // the road while no map shows: a soft blue surface, solid outer lines and dashed lane lines in perspective
         // from the horizon to the bottom line; the dashes run towards the driver with the speed (u_road.z)
@@ -1789,5 +1793,396 @@ void main() {
 }
 `;
 
-module.exports = { shiftbar: SHIFTBAR, arc: ARC, revbar: REVBAR, lights: LIGHTS, fill: FILL, box: BOX, grid: GRID, segbar: SEGBAR, mdash: MDASH, mtach: MTACH, sdash: SDASH, boxes: BOXES, atext: ATEXT, meter: METER, gmeter: GMETER, revarc: REVARC, tiles: TILES, ribbon: RIBBON, deco: DECO, mview: MVIEW, vdash: VDASH };
+const RGLASS = `// Rainglass in one cluster-render "effect" layer (GLSL ES 1.00): rain falling over a black backdrop (it leans with
+// the speed, falls faster and thickens while the revs climb quickly), a glass tube across the top that fills with
+// water as the revs rise (blue at the low end, red at the high end) with a small raised opening by the 0 that
+// feeds it, drops that gather under the tube and fall to the ground, and on every upshift the left end of the tube
+// cracks and the water spills out, then the crack zips shut. The ring round the gear fills with the revs, a blue
+// bar under the speed fills with the speed (BMW's scale), and two glass tubes on the right hold fuel and oil.
+// The map window is cut see-through like the Sport theme's. The geometry is fixed for the 1920 x 660 content layer.
+// v_uv (0,0) is the top-left. The backdrop is pure black: the car brightens dark tints.
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+varying vec2 v_uv;
+uniform vec2 u_size;
+uniform float u_speed;    // 0..1 along BMW's speed scale
+uniform float u_rpm;      // 0..1 of rpmMax
+uniform float u_fuel;     // 0..1 (the right tube)
+uniform float u_oil;      // 0..1 (the left tube: the boost, from hud.js)
+uniform vec4 u_anim;      // rain phase 0..3500 px, time 0..100 s, surge 0..1 (revs climbing fast), spill 0..1 over 2 s (below 0: none)
+uniform vec4 u_hole;      // map window x, y, w, h, already inset (w 0 = none)
+uniform float u_holeR;    // the hole's corner radius px
+
+const float TX = 380.0;   // the rpm tube: left, top, width, height
+const float TY = 96.0;
+const float TW = 1160.0;
+const float TH = 52.0;
+const float GY = 650.0;   // the ground the water falls to
+const float SX = 424.0;   // where the tube cracks (its left end, inside the water)
+
+float cov(float d) { return clamp(0.5 - d, 0.0, 1.0); }
+vec4 over(vec4 top, vec4 under) {
+    float a = top.a + under.a * (1.0 - top.a);
+    if (a <= 0.0) return vec4(0.0);
+    return vec4((top.rgb * top.a + under.rgb * under.a * (1.0 - top.a)) / a, a);
+}
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float sdRB(vec2 p, vec2 c, vec2 hs, float r) {
+    vec2 q = abs(p - c) - hs + vec2(r);
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+vec3 tubeCol(float x) { return mix(vec3(0.18, 0.42, 1.0), vec3(1.0, 0.17, 0.25), clamp((x - TX) / TW, 0.0, 1.0)); }
+
+// one depth layer of rain: thin streaks in sheared columns, each with its own phase
+vec4 rainLayer(vec2 p, float cw, float mult, float len, float a, float seed, float dens, vec4 c) {
+    // the preview's physics: mph from the speed scale, lean (2.2 mph + 30) px/s against a fall of (700 + 4 mph) px/s
+    float v8 = u_speed * 8.0;
+    float mph = v8 <= 6.0 ? v8 * 20.0 : 120.0 + (v8 - 6.0) * 40.0;
+    float sg = u_anim.z;
+    float lean = -((mph * 2.2 + 30.0) * (1.0 + sg * 0.6)) / ((700.0 + mph * 4.0) * (1.0 + sg * 0.9));
+    float xs = p.x - lean * p.y;
+    float cell = floor(xs / cw);
+    float h1 = hash(vec2(cell, seed));
+    float h2 = hash(vec2(cell, seed + 7.0));
+    float h3 = hash(vec2(cell, seed + 13.0));
+    if (h3 > dens) return c;
+    float xo = (cell + 0.2 + 0.6 * h1) * cw;
+    float dx = abs(xs - xo) / sqrt(1.0 + lean * lean);
+    float d = mod(u_anim.x * mult + h2 * 700.0 - p.y, 700.0);
+    float L = len * (1.0 + mph / 100.0) * (1.0 + 0.6 * sg);
+    if (d > L) return c;
+    float al = a * (1.0 - d / L) * cov(dx - 0.6);
+    return over(vec4(0.74, 0.87, 1.0, al), c);
+}
+
+// the water leaving the crack: it clings to the glass, drops away as a gush that narrows, sways, and the tail breaks into beads
+vec4 spill(vec2 p, float te, vec4 c) {
+    float y = p.y;
+    for (int i = 0; i < 1; i++) {
+        float fi = float(i);
+        float w = 30.0;
+        float xi = SX;
+        float dl = 0.0;
+        float dr = 0.5;
+        float drift = -7.0;
+        float ph = 1.3;
+        float ti = te - dl;
+        if (ti <= 0.0) continue;
+        float cl = min(1.0, ti / 0.03);
+        float head = min(GY, TY + TH + 3.0 + 2900.0 * ti * ti * cl);
+        float tl = ti > dr ? min(GY, TY + TH + 2900.0 * (ti - dr) * (ti - dr)) : TY + TH;
+        float f = clamp((y - TY - TH) / (GY - TY - TH), 0.0, 1.0);
+        float sway = xi + drift * pow(f, 1.3) + sin((y - TY - TH) * 0.018 + u_anim.y * 7.0 + ph) * min(3.5, (y - TY - TH) / 60.0);
+        float hw = w * 0.8 * (0.5 + 0.5 / sqrt(1.0 + (y - TY - TH) / 38.0)) * (1.0 + 0.07 * sin(y * 0.06 + u_anim.y * 16.0 + ph));
+        float dx = abs(p.x - sway);
+        float rf = ti > dr ? min(head, tl + 90.0) : tl;
+        float taper = ti > dr ? clamp((y - rf) / 30.0, 0.0, 1.0) * 0.6 + 0.4 : 1.0;
+        float rib = 0.0;
+        if (y >= rf && y <= head) rib = cov(dx - hw * (y < rf + 30.0 ? taper : 1.0));
+        else if (y > head && y < head + hw * 1.1) rib = cov(length(vec2(dx, y - head)) - hw * 1.05);
+        float bead = 0.0;
+        if (ti > dr && y >= tl && y < min(tl + 90.0, head)) {
+            float k = (y - tl) / 90.0;
+            float bw = hw * (0.5 + 0.5 * k);
+            float bh = bw * (1.5 + (1.0 - k) * 1.2);
+            float yc = y - mod(y - tl, 22.0) + 11.0;
+            bead = cov((length(vec2(dx / bw, (y - yc) / bh)) - 1.0) * bw);
+        }
+        // once the whole stream has landed nothing of it is left on screen
+        if (ti > dr && tl >= GY - 2.0) { rib = 0.0; bead = 0.0; }
+        float m = max(rib, bead);
+        if (m > 0.0 || (y >= rf && y <= head && dx < hw + 14.0 && !(ti > dr && tl >= GY - 2.0))) {
+            vec3 col = tubeCol(sway);
+            vec3 lite = mix(col, vec3(1.0), 0.3);
+            vec3 cc = mix(col, lite, f);
+            float glw = (y >= rf && y <= head) ? exp(-max(dx - hw, 0.0) / 5.0) * 0.28 : 0.0;
+            c = over(vec4(col, glw * (1.0 - m)), c);
+            c = over(vec4(cc, 0.88 * m), c);
+            c = over(vec4(1.0, 1.0, 1.0, 0.5 * m * cov(abs(p.x - (sway - hw * 0.45)) - 1.0)), c);
+        }
+        // the splash where it lands
+        float tHit = sqrt((GY - TY - TH) / 2900.0) + dl;
+        if (te > tHit) {
+            float a = max(0.0, 1.0 - (te - tHit) * 2.2);
+            float rx = 20.0 + (1.0 - a) * 70.0;
+            float ry = 5.0 + (1.0 - a) * 10.0;
+            float d = (length((p - vec2(sway, GY - 8.0)) / vec2(rx, ry)) - 1.0) * ry * 0.8;
+            c = over(vec4(mix(tubeCol(sway), vec3(1.0), 0.45), 0.7 * a * cov(abs(d) - 1.2)), c);
+        }
+    }
+    return c;
+}
+
+void main() {
+    vec2 p0 = v_uv * u_size;
+    vec2 p = p0;
+    vec4 c = vec4(0.0, 0.0, 0.0, 1.0);
+    float t = u_anim.y;
+    if (u_anim.w >= 0.0) {
+        // a slight shake as the gear changes, dying away in a quarter of a second
+        float sh = max(0.0, 1.0 - u_anim.w * 6.5) * 4.0;
+        p += vec2(sin(u_anim.w * 1130.0), cos(u_anim.w * 971.0)) * sh;
+    }
+
+    // the preview's soft blue glow in the middle and two faint diagonal light bands
+    {
+        float rg = length((p - vec2(960.0, 330.0)) / vec2(900.0, 900.0));
+        c = over(vec4(0.07, 0.16, 0.43, 0.3 * (1.0 - smoothstep(0.06, 1.0, rg))), c);
+        float dg = p.x + p.y * 0.55;
+        c = over(vec4(0.6, 0.75, 1.0, 0.035 * (cov(abs(dg - 560.0) - 55.0) + cov(abs(dg - 1900.0) - 80.0))), c);
+    }
+    // rain, three depths
+    // about 140 drops (47 per depth), 1.6 times more at the peak surge, each 14..34 px long, speeds 0.8..1.2 of the fall
+    float dn = 0.34 * (1.0 + 1.6 * u_anim.z);
+    c = rainLayer(p, 14.0, 0.8, 18.0, 0.16, 1.0, dn, c);
+    c = rainLayer(p, 14.0, 1.0, 24.0, 0.26, 5.0, dn, c);
+    c = rainLayer(p, 14.0, 1.2, 32.0, 0.38, 9.0, dn, c);
+
+    bool open = u_hole.z > 0.0;
+    float te = u_anim.w >= 0.0 ? u_anim.w * 2.0 : 99.0;
+    float env = u_anim.w >= 0.0 ? min(1.0, te / 0.06) * (1.0 - clamp((te - 0.8) / 0.55, 0.0, 1.0)) : 0.0;
+    float zip = u_anim.w >= 0.0 ? clamp((te - 0.75) / 0.6, 0.0, 1.0) : 0.0;
+    float grow = min(1.0, te / 0.04);
+
+    // drops forming under the tube: a bead swells on a neck of water, stretches and pinches off, then falls as a teardrop and splashes
+    if (p.y > TY + TH && p.y < GY + 3.0) {
+        float cx = floor((p.x - TX - 40.0) / 72.0 + 0.5);
+        if (cx >= 0.0 && cx < 16.0) {
+            float h = hash(vec2(cx, 3.0)), h2 = hash(vec2(cx, 9.0));
+            float x0d = TX + 40.0 + cx * 72.0 + (h - 0.5) * 26.0;
+            float dxp = p.x - x0d;
+            float cyc = h < 0.34 ? 1.25 : (h < 0.67 ? 2.0 : 2.5);
+            float ph = fract(t / cyc + h2);
+            float yb = TY + TH;
+            float d = 99.0;
+            float hi = 0.0;
+            if (ph < 0.6) {
+                float g = ph / 0.6;
+                float pinch = smoothstep(0.75, 1.0, g);
+                float r = 2.6 + 3.6 * g * g;
+                float ry = r * (1.15 + 0.6 * pinch);
+                float cy = yb + 2.0 + ry + g * 4.0 + pinch * 3.0;
+                float dBead = length(vec2(dxp / r, (p.y - cy) / ry)) * r - r;
+                // the water clings to the glass: a wide, gently tapering base that blends into the bead
+                float hwn = (r * 0.7 + 4.5 * exp(-(p.y - yb) / 7.0)) * (1.0 - 0.8 * pinch);
+                float dNeck = (p.y > yb - 2.0 && p.y < cy) ? abs(dxp) - hwn : 99.0;
+                float kk = clamp(0.5 + 0.5 * (dNeck - dBead) / 5.0, 0.0, 1.0);
+                d = mix(dNeck, dBead, kk) - 5.0 * kk * (1.0 - kk);
+                hi = cov(length(vec2(dxp + r * 0.35, p.y - cy + ry * 0.3)) - r * 0.22);
+            } else {
+                float q = (ph - 0.6) / 0.4;
+                float cy0 = yb + 2.0 + 3.9 + 4.0 + 4.0 + 3.0;
+                float cy = cy0 + 3200.0 * q * q;
+                float qh = sqrt((GY - 6.0 - cy0) / 3200.0);
+                if (q < qh) {
+                    float r = 3.4;
+                    float L = r * (1.7 + 2.0 * q / qh);
+                    float w = p.y <= cy ? r * pow(clamp((p.y - (cy - L)) / L, 0.0, 1.0), 0.5) : 0.0;
+                    d = p.y <= cy ? (p.y < cy - L ? 99.0 : abs(dxp) - w) : length(vec2(dxp, p.y - cy)) - r;
+                    hi = cov(length(vec2(dxp + 1.1, p.y - cy + 0.5)) - 0.9);
+                } else {
+                    float pr = (q - qh) / (1.0 - qh);
+                    float rx = 4.0 + pr * 22.0;
+                    float dr = (length((p - vec2(x0d, GY - 3.0)) / vec2(rx, rx * 0.28)) - 1.0) * rx * 0.28;
+                    c = over(vec4(0.8, 0.9, 1.0, 0.55 * (1.0 - pr) * cov(abs(dr) - 1.0)), c);
+                }
+            }
+            c = over(vec4(0.8, 0.9, 1.0, 0.62 * cov(d)), c);
+            c = over(vec4(1.0, 1.0, 1.0, 0.8 * hi), c);
+        }
+    }
+
+    // rain hitting the top of the tube throws up small sparks
+    if (p.y > TY - 36.0 && p.y < TY + 1.0 && p.x > TX && p.x < TX + TW) {
+        float sc = floor((p.x - TX) / 22.0);
+        float sh = hash(vec2(sc, 21.0));
+        if (sh > 0.5) {
+            float ph = fract(t * (0.5 + sh) * (1.0 + 1.6 * u_anim.z) + hash(vec2(sc, 4.0)));
+            for (int k = 0; k < 3; k++) {
+                float fk = float(k) - 1.0;
+                vec2 sp = vec2(TX + (sc + 0.5) * 22.0 + fk * (4.0 + 12.0 * ph), TY - (110.0 * ph - 150.0 * ph * ph) * (0.7 + 0.3 * abs(fk)));
+                c = over(vec4(0.84, 0.93, 1.0, 0.8 * (1.0 - ph) * cov(length(p - sp) - 1.3)), c);
+            }
+        }
+    }
+    // the rpm tube
+    float pulse = 0.0;
+    float shine = -1.0;
+    if (u_anim.w >= 0.0) {
+        pulse = max(max(0.0, 1.0 - te * 1.1), te > 1.35 ? max(0.0, 0.7 - (te - 1.35) * 1.1) : 0.0);
+        shine = te * 1.1;
+    }
+    float bd = sdRB(p, vec2(TX + TW * 0.5, TY + TH * 0.5), vec2(TW * 0.5, TH * 0.5), 26.0);
+    if (bd < 2.0) {
+        c = over(vec4(0.04, 0.07, 0.16, 0.9 * cov(bd)), c);
+        // on an upshift the water level drains slowly toward the left end (about 0.9 s), then slowly refills
+        float dip = u_anim.w >= 0.0 ? smoothstep(0.0, 0.9, te) * (1.0 - smoothstep(0.95, 1.5, te)) : 0.0;
+        float xe = TX + TW * u_rpm;
+        xe = mix(xe, min(xe, TX + 50.0), 0.9 * dip);
+        float edge = xe + 3.0 * sin(p.y * 0.11 + t * 3.0) + 2.0 * sin(p.y * 0.05 - t * 2.0);
+        if (u_rpm > 0.004 && p.x < edge && bd < 0.0) {
+            float vy = (p.y - TY) / TH;
+            vec3 col = tubeCol(p.x) * (1.2 - 0.5 * vy) * (1.0 + pulse * 0.1);
+            col += vec3(0.5) * exp(-(edge - p.x) / 14.0) * 0.3;
+            // the water runs to the right: soft light bands
+            col += vec3(0.05) * (0.5 + 0.5 * sin(6.28318 * (p.x - t * 119.6) / 119.6 + p.y * 0.1));
+            c = over(vec4(col, 0.95 * cov(bd + 1.0) * clamp((edge - p.x) / 5.0 + 0.2, 0.0, 1.0)), c);
+            // bubbles start just right of the opening and drift to the right at a steady speed, scattered at random (two sizes / depths), wobbling a little
+            for (int k = 0; k < 2; k++) {
+                float cs = k == 0 ? 26.0 : 40.0;
+                float sp = k == 0 ? 119.6 : 78.0;
+                vec2 g = vec2((p.x - t * sp) / cs, (p.y - TY) / cs);
+                vec2 id = floor(g) + vec2(0.0, float(k) * 17.0);
+                float hb = hash(id);
+                if (hb > 0.72) {
+                    vec2 off = vec2(hash(id + 3.0) - 0.5, hash(id + 8.0) - 0.5) * 0.6;
+                    vec2 bp = (fract(g) - 0.5 - off) * cs;
+                    bp.y -= 3.0 * sin(t * 1.6 + hb * 40.0);
+                    float r = (k == 0 ? 1.0 : 1.8) + (k == 0 ? 1.6 : 2.4) * hash(id + 5.0);
+                    c = over(vec4(1.0, 1.0, 1.0, (k == 0 ? 0.5 : 0.28) * cov(length(bp) - r) * smoothstep(446.0, 500.0, p.x)), c);
+                }
+            }
+            // upshift fizz: small bubbles pop up along the front of the water and dissolve within a second
+            if (u_anim.w >= 0.0 && te < 1.0) {
+                for (int i = 0; i < 18; i++) {
+                    float fi = float(i);
+                    float h1 = hash(vec2(fi, 31.0)), h2 = hash(vec2(fi, 37.0)), h3 = hash(vec2(fi, 43.0));
+                    float life = 0.45 + 0.55 * h1;
+                    float a = clamp(1.0 - te / life, 0.0, 1.0);
+                    vec2 fp = vec2(xe - 4.0 - h2 * 34.0 - te * 10.0 * h3, TY + 8.0 + h3 * 36.0 - te * (6.0 + 22.0 * h1) * (h2 - 0.3));
+                    float fr = (1.0 + 1.9 * h2) * (0.6 + 0.4 * a);
+                    float ring = cov(abs(length(p - fp) - fr) - 0.6);
+                    c = over(vec4(0.92, 0.97, 1.0, a * (0.35 * cov(length(p - fp) - fr) + 0.6 * ring)), c);
+                }
+            }
+        }
+        // glass outline
+        if (shine >= 0.0 && shine <= 1.0) {
+            float sx = TX + shine * TW;
+            c = over(vec4(1.0, 1.0, 1.0, 0.2 * clamp(1.0 - abs(p.x - sx) / 100.0, 0.0, 1.0) * cov(bd + 1.0)), c);
+        }
+        c = over(vec4(0.78, 0.88, 1.0, (0.8 + pulse * 0.12) * cov(abs(bd) - (1.2 + pulse * 0.3))), c);
+    }
+    // the glow round the tube that flares with the pulse
+    if (pulse > 0.0 && bd > 0.0 && bd < 40.0) c = over(vec4(0.47, 0.67, 1.0, 0.12 * pulse * exp(-bd / (8.0 + 6.0 * pulse))), c);
+    // tick marks under the tube, one per 1000 rpm
+    if (p.y > TY + TH + 3.0 && p.y < TY + TH + 9.0) {
+        float k = (p.x - TX) / (TW / 7.0);
+        if (k > -0.02 && k < 7.02 && abs(fract(k + 0.5) - 0.5) * (TW / 7.0) < 1.0) c = over(vec4(0.6, 0.72, 0.95, 0.5), c);
+    }
+    // the small raised opening by the 0: a short collar the rain falls into, and the thin stream it pours into the tube
+    {
+        float cx = 434.0;
+        float side = abs(p.x - cx);
+        if (p.y > 80.0 && p.y < TY + 4.0 && side < 17.0 - (p.y - 80.0) * 0.35) {
+            float wl = 86.0 + sin(t * 5.0 + p.x * 0.3) * 0.8;
+            c = over(vec4(p.y > wl ? vec3(0.24, 0.47, 1.0) : vec3(0.03, 0.06, 0.14), 0.95), c);
+        }
+        c = over(vec4(0.84, 0.92, 1.0, 0.95 * cov(abs(side - (17.0 - (p.y - 80.0) * 0.35)) - 1.1) * step(80.0, p.y) * step(p.y, TY + 3.0)), c);
+        c = over(vec4(0.86, 0.93, 1.0, 0.95 * cov(abs(p.y - 79.0) - 2.0) * step(side, 21.0)), c);
+    }
+    // the crack along the lower edge of the tube at its left end: it opens, the water pours out, and it zips shut from both ends
+    if (u_anim.w >= 0.0) {
+        const float HALF = 30.0;
+        float yb = TY + TH;
+        float lo = SX - HALF * grow + HALF * zip;
+        float hi = SX + HALF * grow - HALF * zip;
+        // the opening along the edge, and the water gathering on each side of it
+        float opn = (length((p - vec2(SX, yb)) / vec2(max(HALF * 0.7 * grow * (1.0 - zip), 0.1), 9.0 * env + 0.1)) - 1.0) * 6.0;
+        c = over(vec4(mix(tubeCol(SX), vec3(1.0), 0.2), 0.7 * env * cov(opn)), c);
+        for (int k = 0; k < 2; k++) {
+            float sd = k == 0 ? -1.0 : 1.0;
+            float so = (length((p - vec2(SX + sd * 14.0 * grow, yb + 2.0)) / vec2(max(12.0 * env * (1.0 - zip), 0.1), 3.5 * env + 0.1)) - 1.0) * 3.0;
+            c = over(vec4(mix(tubeCol(SX), vec3(1.0), 0.2), 0.6 * env * cov(so)), c);
+        }
+        // the jagged crack with its small branches (cyan glow, white core)
+        if (hi > lo && p.x > lo && p.x < hi && p.y > yb - 32.0 && p.y < yb + 6.0) {
+            float dx = p.x - SX;
+            float yc = yb - 3.0 - abs(sin(dx * 0.21)) * (2.0 + 7.0 * hash(vec2(floor((dx + 30.0) / 10.0), 2.0)));
+            float dd = abs(p.y - yc) * 0.8;
+            float bi = floor((dx + 30.0) / 14.0);
+            float hb = hash(vec2(bi, 11.0));
+            vec2 b0 = vec2(SX - 30.0 + bi * 14.0 + 7.0, yb - 5.0);
+            vec2 b1 = b0 + vec2((hb - 0.5) * 16.0, -(8.0 + 10.0 * hash(vec2(bi, 5.0))));
+            float ph = clamp(dot(p - b0, b1 - b0) / dot(b1 - b0, b1 - b0), 0.0, 1.0);
+            float db = length(p - b0 - (b1 - b0) * ph);
+            dd = min(dd, db);
+            c = over(vec4(0.63, 0.84, 1.0, 0.35 * clamp(1.0 - dd / 7.0, 0.0, 1.0)), c);
+            c = over(vec4(0.94, 0.98, 1.0, 0.95 * cov(dd - 0.9)), c);
+        }
+        // the cyan weld sparks running in from both ends while it seals
+        if (zip > 0.0 && zip < 1.0) {
+            float flick = 0.8 + 0.4 * sin(t * 90.0);
+            float g1 = length(p - vec2(lo, yb - 4.0));
+            float g2 = length(p - vec2(hi, yb - 4.0));
+            float gm = min(g1, g2);
+            c = over(vec4(0.6, 0.9, 1.0, 0.5 * exp(-gm / 7.0)), c);
+            c = over(vec4(0.8, 0.95, 1.0, 0.95 * cov(gm - 4.0 * flick)), c);
+        }
+        if (p.y > TY + TH - 1.0) c = spill(p, te, c);
+    }
+
+    // the speed bar under the speed, filling along BMW's scale; while the map shows it moves down to the bottom
+    {
+        float by = open ? 598.0 : 475.0;
+        float bdb = sdRB(p, vec2(960.0, by), vec2(480.0, 6.0), 5.0);
+        c = over(vec4(0.05, 0.09, 0.2, 0.9 * cov(bdb)), c);
+        float xe2 = 480.0 + 960.0 * u_speed;
+        if (p.x < xe2 && bdb < 0.0) c = over(vec4(mix(vec3(0.16, 0.4, 1.0), vec3(0.55, 0.8, 1.0), (p.x - 480.0) / 960.0), cov(bdb + 1.0)), c);
+        c = over(vec4(0.78, 0.88, 1.0, 0.7 * cov(abs(bdb) - 1.0)), c);
+        c = over(vec4(1.0, 1.0, 1.0, 0.95 * cov(abs(p.x - xe2) - 1.5) * step(by - 12.0, p.y) * step(p.y, by + 12.0) * step(0.001, u_speed)), c);
+        if (p.y > by + 7.0 && p.y < by + 16.0) {
+            float k = (p.x - 480.0) / 120.0;
+            if (k > -0.02 && k < 8.02 && abs(fract(k + 0.5) - 0.5) * 120.0 < 1.0) c = over(vec4(0.6, 0.72, 0.95, 0.6), c);
+        }
+    }
+
+    // the ring round the gear: fills with the revs (270 degrees, clockwise from the bottom left)
+    {
+        vec2 d = p - vec2(220.0, 340.0);
+        float r = length(d);
+        if (abs(r - 86.0) < 6.0) {
+            float a = atan(d.y, d.x);
+            float k = mod(a - 2.35619, 6.28318) / 4.71239;
+            if (k <= 1.0) {
+                float seg = step(0.2, fract(k * 40.0));
+                float lit = step(k, u_rpm);
+                vec3 col = mix(vec3(0.18, 0.42, 1.0), vec3(1.0, 0.17, 0.25), k);
+                c = over(vec4(lit > 0.5 ? col : vec3(0.16, 0.2, 0.34), (lit > 0.5 ? 0.95 : 0.55) * seg * cov(abs(r - 86.0) - 5.0)), c);
+            }
+        }
+    }
+
+    // fuel and oil: two glass tubes on the right, water filling from the bottom
+    for (int i = 0; i < 2; i++) {
+        float cx = i == 0 ? 1650.0 : 1760.0;
+        float val = i == 0 ? u_oil : u_fuel;
+        float tb = sdRB(p, vec2(cx, 360.0), vec2(20.0, 160.0), 20.0);
+        if (tb < 2.0) {
+            c = over(vec4(0.04, 0.07, 0.16, 0.9 * cov(tb)), c);
+            float ye = 520.0 - 320.0 * val + 1.6 * sin(p.x * 0.18 + t * 2.0 + float(i));
+            if (p.y > ye && tb < 0.0 && val > 0.005) {
+                vec3 col = i == 1 ? mix(vec3(0.5, 0.78, 1.0), vec3(0.16, 0.4, 1.0), (p.y - 200.0) / 320.0) : mix(vec3(1.0, 0.62, 0.15), vec3(1.0, 0.45, 0.1), (p.y - 200.0) / 320.0);
+                c = over(vec4(col, 0.95 * cov(tb + 1.0)), c);
+            }
+            c = over(vec4(1.0, 1.0, 1.0, 0.25 * cov(abs(p.x - (cx - 9.0)) - 1.3) * step(215.0, p.y) * step(p.y, 505.0)), c);
+            c = over(vec4(0.78, 0.88, 1.0, 0.8 * cov(abs(tb) - 1.2)), c);
+        }
+    }
+
+    // the map window: a rounded hole cut out of everything, fading in out of black like BMW's own map view
+    if (u_hole.z > 0.0) {
+        vec2 hs = u_hole.zw * 0.5;
+        vec2 q = abs(p0 - (u_hole.xy + hs)) - (hs - vec2(u_holeR));
+        float hd = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - u_holeR;
+        c.a *= smoothstep(-48.0, 0.0, hd);
+    }
+    gl_FragColor = c;
+}
+`;
+
+module.exports = { shiftbar: SHIFTBAR, arc: ARC, revbar: REVBAR, lights: LIGHTS, fill: FILL, box: BOX, grid: GRID, segbar: SEGBAR, mdash: MDASH, mtach: MTACH, sdash: SDASH, boxes: BOXES, atext: ATEXT, meter: METER, gmeter: GMETER, revarc: REVARC, tiles: TILES, ribbon: RIBBON, deco: DECO, mview: MVIEW, vdash: VDASH, rglass: RGLASS };
 
