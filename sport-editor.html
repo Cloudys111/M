@@ -1,0 +1,225 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Sport Layout Editor (1920x720)</title>
+<style>
+body { margin: 0; background: #111318; color: #e8ecf2; font: 13px/1.4 system-ui, sans-serif; display: flex; height: 100vh; }
+#main { flex: 1; display: flex; flex-direction: column; padding: 12px; gap: 10px; overflow: auto; }
+#bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: #1b1f27; padding: 8px 10px; border-radius: 6px; }
+button, select, input { background: #262c38; color: #e8ecf2; border: 1px solid #3a4254; border-radius: 4px; padding: 5px 8px; font: inherit; }
+button:hover { background: #323a4a; cursor: pointer; }
+#wrap { position: relative; width: 960px; height: 360px; background: #000; border: 1px solid #333b4d; overflow: hidden; }
+canvas { width: 960px; height: 360px; display: block; cursor: crosshair; }
+#side { width: 320px; background: #181c23; border-left: 1px solid #2b3240; padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+.row { display: grid; grid-template-columns: 95px 1fr; gap: 6px; align-items: center; margin-bottom: 6px; }
+h3 { margin: 6px 0 4px; font-size: 13px; color: #9ab0d8; border-bottom: 1px solid #2a3140; padding-bottom: 3px; }
+</style>
+</head>
+<body>
+<div id="main">
+<div id="bar">
+<button id="loadBtn">Load sport.json</button>
+<button id="addTextBtn">+ Add Text</button>
+<button id="addFillBtn">+ Add Fill</button>
+<button id="delBtn">Delete Selected</button>
+<button id="exportBtn">Download sport.json</button>
+<label><input type="checkbox" id="snapChk" checked /> Snap 5px</label>
+<span id="status">No file loaded</span>
+</div>
+<div id="wrap">
+<canvas id="c" width="1920" height="720"></canvas>
+</div>
+</div>
+<div id="side">
+<h3>Selected Widget</h3>
+<div id="props">Select a widget on the canvas.</div>
+<h3>SDASH Bars &amp; Strip</h3>
+<div id="sdashProps"></div>
+</div>
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const statusEl = document.getElementById('status');
+const propsEl = document.getElementById('props');
+const sdashEl = document.getElementById('sdashProps');
+let data = { schemaVersion: 2, name: 'Sport', theme: 'sportdash', widgets: [] };
+let selectedId = null;
+let drag = null;
+
+function sdashWidget() {
+return (data.widgets || []).find(w => w.type === 'sdash') || null;
+}
+
+function snap(v) {
+const step = document.getElementById('snapChk').checked ? 5 : 1;
+return Math.round(v / step) * step;
+}
+
+function toCanvasPt(e) {
+const r = canvas.getBoundingClientRect();
+return {
+x: ((e.clientX - r.left) / r.width) * 1920,
+y: ((e.clientY - r.top) / r.height) * 720
+};
+}
+
+function draw() {
+ctx.clearRect(0, 0, 1920, 720);
+ctx.fillStyle = '#07090d';
+ctx.fillRect(0, 0, 1920, 720);
+
+ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+ctx.lineWidth = 1;
+for (let x = 0; x <= 1920; x += 120) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 720); ctx.stroke(); }
+for (let y = 0; y <= 720; y += 120) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(1920, y); ctx.stroke(); }
+
+const sd = sdashWidget();
+if (sd) {
+ctx.strokeStyle = 'rgba(72,148,255,0.45)';
+ctx.lineWidth = 2;
+ctx.strokeRect(sd.x || 0, sd.y || 0, sd.w || 1920, sd.h || 660);
+if (Array.isArray(sd.fuelSeg) && sd.fuelSeg.length === 4) {
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(sd.fuelSeg[0], sd.fuelSeg[1]);
+  ctx.lineTo(sd.fuelSeg[2], sd.fuelSeg[3]);
+  ctx.stroke();
+}
+if (Array.isArray(sd.oilSeg) && sd.oilSeg.length === 4) {
+  ctx.strokeStyle = '#f87171';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(sd.oilSeg[0], sd.oilSeg[1]);
+  ctx.lineTo(sd.oilSeg[2], sd.oilSeg[3]);
+  ctx.stroke();
+}
+}
+
+for (const w of (data.widgets || [])) {
+if (w.type === 'sdash') continue;
+const isSel = w.id === selectedId;
+if (w.type === 'fill') {
+  ctx.fillStyle = w.color === 'bg' ? 'rgba(20,24,32,0.85)' : 'rgba(90,140,255,0.25)';
+  ctx.fillRect(w.x, w.y, w.w, w.h);
+}
+ctx.strokeStyle = isSel ? '#fbbf24' : 'rgba(148,163,184,0.55)';
+ctx.lineWidth = isSel ? 3 : 1.5;
+ctx.strokeRect(w.x, w.y, w.w || 80, w.h || 28);
+
+ctx.fillStyle = isSel ? '#fde68a' : '#e2e8f0';
+ctx.font = '20px sans-serif';
+ctx.fillText(w.text || w.id, w.x + 6, w.y + 22);
+}
+renderProps();
+renderSdash();
+}
+
+function renderProps() {
+const w = (data.widgets || []).find(x => x.id === selectedId);
+if (!w) { propsEl.innerHTML = 'Select a widget on the canvas.'; return; }
+propsEl.innerHTML = '';
+['id', 'x', 'y', 'w', 'h', 'text', 'color', 'align'].forEach(k => {
+if (w[k] === undefined && !['text', 'color', 'align'].includes(k)) return;
+const row = document.createElement('div');
+row.className = 'row';
+const lbl = document.createElement('label');
+lbl.textContent = k;
+const inp = document.createElement('input');
+inp.value = w[k] ?? '';
+inp.onchange = () => {
+  const num = Number(inp.value);
+  w[k] = ['x', 'y', 'w', 'h'].includes(k) && !Number.isNaN(num) ? num : inp.value;
+  draw();
+};
+row.append(lbl, inp);
+propsEl.appendChild(row);
+});
+}
+
+function renderSdash() {
+const sd = sdashWidget();
+sdashEl.innerHTML = '';
+if (!sd) { sdashEl.textContent = 'No sdash widget found.'; return; }
+const fields = [
+['band', v => sd.band = Number(v), sd.band],
+['inner', v => sd.inner = Number(v), sd.inner],
+['fuelSeg', v => sd.fuelSeg = v.split(',').map(Number), (sd.fuelSeg || []).join(',')],
+['oilSeg', v => sd.oilSeg = v.split(',').map(Number), (sd.oilSeg || []).join(',')],
+['strip', v => sd.strip = v.split(',').map(Number), (sd.strip || []).join(',')]
+];
+fields.forEach(([label, setter, val]) => {
+const row = document.createElement('div');
+row.className = 'row';
+const lbl = document.createElement('label');
+lbl.textContent = label;
+const inp = document.createElement('input');
+inp.value = val ?? '';
+inp.onchange = () => { setter(inp.value); draw(); };
+row.append(lbl, inp);
+sdashEl.appendChild(row);
+});
+}
+
+canvas.onmousedown = (e) => {
+const pt = toCanvasPt(e);
+const list = [...(data.widgets || [])].reverse();
+const hit = list.find(w => w.type !== 'sdash' && pt.x >= w.x && pt.x <= w.x + (w.w || 80) && pt.y >= w.y && pt.y <= w.y + (w.h || 28));
+selectedId = hit ? hit.id : null;
+if (hit) drag = { w: hit, ox: pt.x - hit.x, oy: pt.y - hit.y };
+draw();
+};
+
+canvas.onmousemove = (e) => {
+if (!drag) return;
+const pt = toCanvasPt(e);
+drag.w.x = snap(pt.x - drag.ox);
+drag.w.y = snap(pt.y - drag.oy);
+draw();
+};
+
+window.onmouseup = () => { drag = null; };
+
+document.getElementById('loadBtn').onclick = async () => {
+const res = await fetch('./apps/cluster_themes/hud/layouts/sport.json');
+data = await res.json();
+selectedId = (data.widgets.find(w => w.type !== 'sdash') || {}).id || null;
+statusEl.textContent = 'Loaded sport.json (' + data.widgets.length + ' widgets)';
+draw();
+};
+
+document.getElementById('addTextBtn').onclick = () => {
+const id = 'custom_' + Date.now().toString().slice(-4);
+data.widgets.push({ id, type: 'text', z: 5, x: 900, y: 340, w: 140, h: 28, text: 'LABEL', font: 's_label', color: 'fg', align: 'center' });
+selectedId = id;
+draw();
+};
+
+document.getElementById('addFillBtn').onclick = () => {
+const id = 'fill_' + Date.now().toString().slice(-4);
+data.widgets.push({ id, type: 'fill', class: 'content', z: 2, x: 800, y: 500, w: 320, h: 16, color: 'bg' });
+selectedId = id;
+draw();
+};
+
+document.getElementById('delBtn').onclick = () => {
+if (!selectedId) return;
+data.widgets = data.widgets.filter(w => w.id !== selectedId);
+selectedId = null;
+draw();
+};
+
+document.getElementById('exportBtn').onclick = () => {
+const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+const a = document.createElement('a');
+a.href = URL.createObjectURL(blob);
+a.download = 'sport.json';
+a.click();
+URL.revokeObjectURL(a.href);
+};
+
+draw();
+</script>
+</body>
+</html>
