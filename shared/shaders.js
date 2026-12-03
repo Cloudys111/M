@@ -1883,17 +1883,19 @@ void main() {
     // the soft blue glow in the middle and two faint diagonal light bands
     {
         float rg = length((p - vec2(960.0, 330.0)) / vec2(900.0, 900.0));
-        c = over(vec4(0.07, 0.16, 0.43, 0.3 * (1.0 - smoothstep(0.06, 1.0, rg))), c);
+        float bf = 1.0 - 0.9 * smoothstep(520.0, 660.0, p0.y);   // the glow and bands fade out toward the bottom of the layer, so they don't end in a line where the strip row starts
+        c = over(vec4(0.07, 0.16, 0.43, 0.4 * bf * (1.0 - smoothstep(0.06, 1.0, rg))), c);
         float dg = p.x + p.y * 0.55;
-        c = over(vec4(0.6, 0.75, 1.0, 0.035 * (cov(abs(dg - 560.0) - 55.0) + cov(abs(dg - 1900.0) - 80.0))), c);
+        c = over(vec4(0.6, 0.75, 1.0, 0.09 * bf * ((1.0 - smoothstep(30.0, 80.0, abs(dg - 560.0))) + (1.0 - smoothstep(40.0, 110.0, abs(dg - 1900.0))))), c);
     }
 
     float o = clamp(te / 0.06, 0.0, 1.0) * (1.0 - smoothstep(0.45, 0.65, te));   // the valve's opening
     float dip = smoothstep(0.0, 0.42, te) * (1.0 - smoothstep(0.85, 1.55, te));    // the air level drops quickly, then refills
 
     // the jet: thin streaks of air shot down from under the valve, and a soft puff of smoke that spreads out below
-    if (te < 1.3 && p.y > 178.0 && p.y < GY && abs(p.x - VX) < 460.0) {
-        for (int i = 0; i < 8; i++) {
+    if (te < 1.7 && p.y > 170.0 && abs(p.x - VX) < 300.0) {
+        // the streaks stay within a narrow column, so only those pixels run the loop (it is the costly part)
+        if (abs(p.x - VX) < 70.0) for (int i = 0; i < 8; i++) {
             float fi = float(i);
             float h1 = hash(vec2(fi, 51.0)), h2 = hash(vec2(fi, 57.0)), h3 = hash(vec2(fi, 63.0));
             float life = 0.16 + 0.14 * h1;
@@ -1901,25 +1903,25 @@ void main() {
             if (age > 0.0 && age < life) {
                 float vx = (h3 - 0.5) * 190.0;
                 vec2 hd = vec2(VX + vx * age * 0.35, 182.0 + (1100.0 + 600.0 * h1) * (0.7 + 0.5 * k) * age);
-                vec2 tl = vec2(hd.x - vx * 0.05, max(182.0, hd.y - (50.0 + 80.0 * h2) * (0.7 + 0.6 * k)));
-                c = over(vec4(0.92, 0.97, 1.0, 0.85 * (1.0 - age / life) * cov(seg(p, hd, tl) - 0.8)), c);
+                vec2 tl = vec2(hd.x - vx * 0.05, max(182.0, hd.y - (22.0 + 38.0 * h2) * (0.7 + 0.6 * k)));
+                c = over(vec4(0.92, 0.97, 1.0, 0.35 * (1.0 - age / life) * cov(seg(p, hd, tl) - 1.0)), c);
             }
         }
         // the smoke: a few soft white clouds blown down from the valve, each spreading as it slows, like puffs of air
-        float fade = smoothstep(0.0, 0.08, te) * (1.0 - smoothstep(0.35, 1.25, te)) * (0.6 + 0.4 * k);
+        float fade = smoothstep(0.0, 0.08, te) * (1.0 - smoothstep(0.55, 1.6, te)) * (0.6 + 0.4 * k);
         for (int i = 0; i < 3; i++) {
             float sp = 1.0 - 0.28 * float(i);
-            vec2 bc = vec2(VX + (float(i) - 1.0) * 9.0 * te, 182.0 + 450.0 * sp * (0.7 + 0.3 * k) * (1.0 - exp(-2.2 * te)));
             float rb = 22.0 + 125.0 * te * (0.65 + 0.35 * sp);
-            vec2 dq = (p - bc) / vec2(rb, rb * 1.25);
-            c = over(vec4(0.86, 0.95, 1.0, 0.55 * fade * exp(-dot(dq, dq) * 1.6)), c);
+            vec2 bc = vec2(VX + (float(i) - 1.0) * 9.0 * te, 180.0 + 0.55 * rb + 390.0 * sp * (0.7 + 0.3 * k) * pow(smoothstep(0.0, 1.2, te), 0.85));
+            vec2 dq = (p - bc) / vec2(rb * (0.4 + 0.6 * smoothstep(182.0, 330.0, p.y)), rb * 1.25);
+            c = over(vec4(0.86, 0.95, 1.0, 0.55 * fade * smoothstep(176.0, 240.0, p.y) * (1.0 - smoothstep(GY - 200.0, GY - 40.0, p.y)) * exp(-dot(dq, dq) * 1.6)), c);
         }
         // a thin haze where it lands
-        float gl = smoothstep(0.25, 0.55, te) * (1.0 - smoothstep(0.7, 1.3, te)) * exp(-pow((p.x - VX) / (50.0 + 130.0 * te), 2.0)) * exp(-pow((p.y - (GY - 14.0)) / 24.0, 2.0));
+        float gl = smoothstep(0.75, 1.05, te) * (1.0 - smoothstep(1.1, 1.65, te)) * (1.0 - smoothstep(150.0, 290.0, abs(p.x - VX))) * exp(-pow((p.x - VX) / (50.0 + 90.0 * te), 2.0)) * exp(-pow((p.y - (GY - 45.0)) / 24.0, 2.0)) * (1.0 - smoothstep(GY - 15.0, GY + 8.0, p.y));
         c = over(vec4(0.8, 0.92, 1.0, 0.2 * gl), c);
     }
     // two rings of air spreading out under the valve
-    if (te < 0.8 && p.y > 178.0 && p.y < GY) {
+    if (te < 0.8 && p.y > 178.0 && p.y < 270.0 && abs(p.x - VX) < 175.0) {
         for (int i = 0; i < 2; i++) {
             float kk = (te - 0.12 * float(i)) / 0.5;
             if (kk > 0.0 && kk < 1.0) {

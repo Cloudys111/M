@@ -2890,7 +2890,7 @@ class HudApp {
             x.surge = (x.surge || 0) + (Math.min(1, Math.max(0, x.rate / 3800)) - (x.surge || 0)) * Math.min(1, dt * 6);
             // the intake fan's angle: it idles slowly and spins up the faster the revs climb; with the engine off (under about 250 rpm) it stops and no air moves
             const afc = isNum(rpm) ? Math.min(1, Math.max(0, (rpm - 250) / 400)) : 0;
-            x.fan = ((x.fan || 0) + (2.2 + 37 * x.surge) * afc * afc * (3 - 2 * afc) * dt) % 6.2831853;
+            x.fan = ((x.fan || 0) + (2.2 + 9 * x.surge) * afc * afc * (3 - 2 * afc) * dt) % 6.2831853;
             x.clock = ((x.clock || 0) + dt) % 100;
             // an upshift (a rise in the drive gear) cracks the tube: 0..1 over 2 s, off (-1) after
             const dg = this.car.data();
