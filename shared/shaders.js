@@ -1824,11 +1824,8 @@ const float GY = 650.0;   // the ground the water falls to
 const float SX = 424.0;   // where the tube cracks (its left end, inside the water)
 
 float cov(float d) { return clamp(0.5 - d, 0.0, 1.0); }
-vec4 over(vec4 top, vec4 under) {
-    float a = top.a + under.a * (1.0 - top.a);
-    if (a <= 0.0) return vec4(0.0);
-    return vec4((top.rgb * top.a + under.rgb * under.a * (1.0 - top.a)) / a, a);
-}
+// the backdrop is always opaque (the map hole is cut at the very end), so blending is a plain mix
+vec4 over(vec4 top, vec4 under) { return vec4(mix(under.rgb, top.rgb, top.a), 1.0); }
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float sdRB(vec2 p, vec2 c, vec2 hs, float r) {
     vec2 q = abs(p - c) - hs + vec2(r);
@@ -1938,9 +1935,10 @@ void main() {
     // about 140 drops (47 per depth), 1.6 times more at the peak surge, each 14..34 px long, speeds 0.8..1.2 of the fall
     float dn = 0.34 * (1.0 + 1.6 * u_anim.z);
     // long, soft streaks that overlap from one update to the next hide the steps of a slow update rate
-    c = rainLayer(p, 14.0, 0.8, 46.0, 0.12, 1.0, dn, c);
-    c = rainLayer(p, 14.0, 1.0, 60.0, 0.19, 5.0, dn, c);
-    c = rainLayer(p, 14.0, 1.2, 76.0, 0.27, 9.0, dn, c);
+    for (int k = 0; k < 2; k++) {
+        float fk = float(k);
+        c = rainLayer(p, 14.0, 0.85 + 0.3 * fk, 52.0 + 24.0 * fk, 0.15 + 0.1 * fk, 1.0 + 8.0 * fk, dn * 1.25, c);
+    }
 
     bool open = u_hole.z > 0.0;
     float te = u_anim.w >= 0.0 ? u_anim.w * 2.0 : 99.0;
@@ -2002,8 +2000,8 @@ void main() {
         float sh = hash(vec2(sc, 21.0));
         if (sh > 0.5) {
             float ph = fract(t * (0.5 + sh) * (1.0 + 1.6 * u_anim.z) + hash(vec2(sc, 4.0)));
-            for (int k = 0; k < 3; k++) {
-                float fk = float(k) - 1.0;
+            for (int k = 0; k < 2; k++) {
+                float fk = float(k) - 0.5;
                 vec2 sp = vec2(TX + (sc + 0.5) * 22.0 + fk * (4.0 + 12.0 * ph), TY - (110.0 * ph - 150.0 * ph * ph) * (0.7 + 0.3 * abs(fk)));
                 c = over(vec4(0.84, 0.93, 1.0, 0.8 * (1.0 - ph) * cov(length(p - sp) - 1.3)), c);
             }
@@ -2048,7 +2046,7 @@ void main() {
             }
             // upshift fizz: small bubbles pop up along the front of the water and dissolve within a second
             if (u_anim.w >= 0.0 && te < 1.0) {
-                for (int i = 0; i < 18; i++) {
+                for (int i = 0; i < 4; i++) {
                     float fi = float(i);
                     float h1 = hash(vec2(fi, 31.0)), h2 = hash(vec2(fi, 37.0)), h3 = hash(vec2(fi, 43.0));
                     float life = 0.45 + 0.55 * h1;
