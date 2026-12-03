@@ -1814,7 +1814,7 @@ uniform float u_rpm;      // 0..1 of rpmMax
 uniform float u_fuel;     // 0..1 (the right tube)
 uniform float u_oil;      // 0..1 (the left tube: the boost, from hud.js)
 uniform vec4 u_anim;      // fan angle 0..6.283 rad, time 0..100 s, surge 0..1 (revs climbing fast), upshift time 0..1 over 2 s (below 0: none)
-uniform vec4 u_aux;       // x: how hard the last upshift was 0..1 (the revs' climb rate), the shake and the jet scale with it
+uniform vec4 u_aux;       // x: how hard the last upshift was 0..1 (the revs' climb rate), the shake and the jet scale with it; y: the upshift before it, 0..1 over 2 s (below 0: none), z: how hard that one was
 uniform vec4 u_hole;      // map window x, y, w, h, already inset (w 0 = none)
 uniform float u_holeR;    // the hole's corner radius px
 
@@ -1871,6 +1871,8 @@ void main() {
     float t = u_anim.y;
     float te = u_anim.w >= 0.0 ? u_anim.w * 2.0 : 99.0;     // seconds since the upshift
     float k = u_aux.x;                                       // how hard it was
+    float tp = u_aux.y >= 0.0 ? u_aux.y * 2.0 : 99.0;        // the upshift before that one: seconds since, and how hard it was
+    float kp = u_aux.z;
     float af = smoothstep(0.03, 0.08, u_rpm);                // 0 with the engine off, 1 from idle up: nothing moves air when the car is off
     float sg = u_anim.z;
     bool open = u_hole.z > 0.0;
@@ -1893,32 +1895,39 @@ void main() {
     float dip = smoothstep(0.0, 0.42, te) * (1.0 - smoothstep(0.85, 1.55, te));    // the air level drops quickly, then refills
 
     // the jet: thin streaks of air shot down from under the valve, and a soft puff of smoke that spreads out below
-    if (te < 1.7 && p.y > 170.0 && abs(p.x - VX) < 300.0) {
-        // the streaks stay within a narrow column, so only those pixels run the loop (it is the costly part)
-        if (abs(p.x - VX) < 70.0) for (int i = 0; i < 8; i++) {
-            float fi = float(i);
-            float h1 = hash(vec2(fi, 51.0)), h2 = hash(vec2(fi, 57.0)), h3 = hash(vec2(fi, 63.0));
-            float life = 0.16 + 0.14 * h1;
-            float age = te - h2 * 0.45;
-            if (age > 0.0 && age < life) {
-                float vx = (h3 - 0.5) * 190.0;
-                vec2 hd = vec2(VX + vx * age * 0.35, 182.0 + (1100.0 + 600.0 * h1) * (0.7 + 0.5 * k) * age);
-                vec2 tl = vec2(hd.x - vx * 0.05, max(182.0, hd.y - (22.0 + 38.0 * h2) * (0.7 + 0.6 * k)));
-                c = over(vec4(0.92, 0.97, 1.0, 0.35 * (1.0 - age / life) * cov(seg(p, hd, tl) - 1.0)), c);
+    if (te < 1.7 && p.y > 170.0 && abs(p.x - VX) < 70.0) {
+            // the streaks stay within a narrow column, so only those pixels run the loop (it is the costly part)
+            if (abs(p.x - VX) < 70.0) for (int i = 0; i < 8; i++) {
+                float fi = float(i);
+                float h1 = hash(vec2(fi, 51.0)), h2 = hash(vec2(fi, 57.0)), h3 = hash(vec2(fi, 63.0));
+                float life = 0.16 + 0.14 * h1;
+                float age = te - h2 * 0.45;
+                if (age > 0.0 && age < life) {
+                    float vx = (h3 - 0.5) * 190.0;
+                    vec2 hd = vec2(VX + vx * age * 0.35, 182.0 + (1100.0 + 600.0 * h1) * (0.7 + 0.5 * k) * age);
+                    vec2 tl = vec2(hd.x - vx * 0.05, max(182.0, hd.y - (22.0 + 38.0 * h2) * (0.7 + 0.6 * k)));
+                    c = over(vec4(0.92, 0.97, 1.0, 0.35 * (1.0 - age / life) * cov(seg(p, hd, tl) - 1.0)), c);
+                }
             }
+    }
+    // an upshift that comes before the last one's smoke has gone leaves that smoke running: two events share this block (j 0 = the latest, 1 = the one before it)
+    for (int j = 0; j < 2; j++) {
+        float tj = j == 0 ? te : tp;
+        float kj = j == 0 ? k : kp;
+        if (tj < 1.7 && p.y > 170.0 && abs(p.x - VX) < 300.0) {
+            // the smoke: a few soft white clouds blown down from the valve, each spreading as it slows, like puffs of air
+            float fade = smoothstep(0.0, 0.08, tj) * (1.0 - smoothstep(0.55, 1.6, tj)) * (0.6 + 0.4 * kj);
+            for (int i = 0; i < 3; i++) {
+                float sp = 1.0 - 0.28 * float(i);
+                float rb = 22.0 + 125.0 * tj * (0.65 + 0.35 * sp);
+                vec2 bc = vec2(VX + (float(i) - 1.0) * 9.0 * tj, 180.0 + 0.55 * rb + 390.0 * sp * (0.7 + 0.3 * kj) * pow(smoothstep(0.0, 1.2, tj), 0.85));
+                vec2 dq = (p - bc) / vec2(rb * (0.4 + 0.6 * smoothstep(182.0, 330.0, p.y)), rb * 1.25);
+                c = over(vec4(0.86, 0.95, 1.0, 0.55 * fade * smoothstep(176.0, 240.0, p.y) * (1.0 - smoothstep(GY - 200.0, GY - 40.0, p.y)) * exp(-dot(dq, dq) * 1.6)), c);
+            }
+            // a thin haze where it lands
+            float gl = smoothstep(0.75, 1.05, tj) * (1.0 - smoothstep(1.1, 1.65, tj)) * (1.0 - smoothstep(150.0, 290.0, abs(p.x - VX))) * exp(-pow((p.x - VX) / (50.0 + 90.0 * tj), 2.0)) * exp(-pow((p.y - (GY - 45.0)) / 24.0, 2.0)) * (1.0 - smoothstep(GY - 15.0, GY + 8.0, p.y));
+            c = over(vec4(0.8, 0.92, 1.0, 0.2 * gl), c);
         }
-        // the smoke: a few soft white clouds blown down from the valve, each spreading as it slows, like puffs of air
-        float fade = smoothstep(0.0, 0.08, te) * (1.0 - smoothstep(0.55, 1.6, te)) * (0.6 + 0.4 * k);
-        for (int i = 0; i < 3; i++) {
-            float sp = 1.0 - 0.28 * float(i);
-            float rb = 22.0 + 125.0 * te * (0.65 + 0.35 * sp);
-            vec2 bc = vec2(VX + (float(i) - 1.0) * 9.0 * te, 180.0 + 0.55 * rb + 390.0 * sp * (0.7 + 0.3 * k) * pow(smoothstep(0.0, 1.2, te), 0.85));
-            vec2 dq = (p - bc) / vec2(rb * (0.4 + 0.6 * smoothstep(182.0, 330.0, p.y)), rb * 1.25);
-            c = over(vec4(0.86, 0.95, 1.0, 0.55 * fade * smoothstep(176.0, 240.0, p.y) * (1.0 - smoothstep(GY - 200.0, GY - 40.0, p.y)) * exp(-dot(dq, dq) * 1.6)), c);
-        }
-        // a thin haze where it lands
-        float gl = smoothstep(0.75, 1.05, te) * (1.0 - smoothstep(1.1, 1.65, te)) * (1.0 - smoothstep(150.0, 290.0, abs(p.x - VX))) * exp(-pow((p.x - VX) / (50.0 + 90.0 * te), 2.0)) * exp(-pow((p.y - (GY - 45.0)) / 24.0, 2.0)) * (1.0 - smoothstep(GY - 15.0, GY + 8.0, p.y));
-        c = over(vec4(0.8, 0.92, 1.0, 0.2 * gl), c);
     }
     // two rings of air spreading out under the valve
     if (te < 0.8 && p.y > 178.0 && p.y < 270.0 && abs(p.x - VX) < 175.0) {
