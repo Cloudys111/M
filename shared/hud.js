@@ -967,7 +967,7 @@ class HudApp {
         this.started = true;
         this.clients.forEach((c) => c.connect());
         this.tickTimer = setInterval(() => this._guard('tick', () => this._tick()), TICK_MS);
-        this.rainTimer = setInterval(() => this._guard('rain', () => { if (!this.client.ready) return; const nw = Date.now(); this.widgets.forEach((x) => { if (x.w.type === 'rglass') this._update(x, nw, false); }); }), 40);
+        this.rainTimer = setInterval(() => this._guard('rain', () => { if (!this.client.ready) return; const nw = Date.now(); this.widgets.forEach((x) => { if (x.w.type === 'rglass') this._update(x, nw, false); }); }), 66);
         // Auto theme: check for sunrise / sunset once a minute; the status line too
         this.themeTimer = setInterval(() => this._guard('theme check', () => {
             if (this._themeName() !== this.themeName || this._nightDim() !== this.nightOn || this._hudHoliday() !== (this.hudHoliday || null) ||
