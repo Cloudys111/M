@@ -1896,22 +1896,6 @@ void main() {
     float o = clamp(te / 0.06, 0.0, 1.0) * (1.0 - smoothstep(0.45, 0.65, te));   // the valve's opening
     float dip = smoothstep(0.0, 0.42, te) * (1.0 - smoothstep(0.85, 1.55, te));    // the air level drops quickly, then refills
 
-    // the jet: thin streaks of air shot down from under the valve, and a soft puff of smoke that spreads out below
-    if (te < 1.7 && p.y > 170.0 && abs(p.x - VX) < 70.0) {
-            // the streaks stay within a narrow column, so only those pixels run the loop (it is the costly part)
-            if (abs(p.x - VX) < 70.0) for (int i = 0; i < 6; i++) {
-                float fi = float(i);
-                float h1 = hash(vec2(fi, 51.0)), h2 = hash(vec2(fi, 57.0)), h3 = hash(vec2(fi, 63.0));
-                float life = 0.16 + 0.14 * h1;
-                float age = te - h2 * 0.45;
-                if (age > 0.0 && age < life) {
-                    float vx = (h3 - 0.5) * 190.0;
-                    vec2 hd = vec2(VX + vx * age * 0.35, 182.0 + (1100.0 + 600.0 * h1) * (0.5 + 0.7 * k) * age);
-                    vec2 tl = vec2(hd.x - vx * 0.05, max(182.0, hd.y - (22.0 + 38.0 * h2) * (0.45 + 0.85 * k)));
-                    c = over(vec4(0.92, 0.97, 1.0, (0.14 + 0.26 * k) * (1.0 - age / life) * cov(seg(p, hd, tl) - 1.0)), c);
-                }
-            }
-    }
     // an upshift that comes before the last one's smoke has gone leaves that smoke running: two events share this block (j 0 = the latest, 1 = the one before it)
     for (int j = 0; j < 2; j++) {
         float tj = j == 0 ? te : tp;
