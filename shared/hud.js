@@ -2924,8 +2924,21 @@ class HudApp {
             const mode = w.mode || 0;
             const sendAnim = (fan, clk) => x.c.uniform(x.ref, 'u_anim', [fan, clk, Math.round(x.surge * 50) / 50, brk]);
             const sendAux = () => x.c.uniform(x.ref, 'u_aux', [Math.round((x.shk || 0) * 50) / 50, pbrk, Math.round((x.prevShk || 0) * 50) / 50, gNum]);
-            if (mode === 0 || mode === 2) {
-                // the whole theme in one layer (0), or just the rev tube, fan and valve (2): redrawn on every tick
+            if (mode === 7) {
+                // the full-size layer under the rev tube (the speed bar, gear ring, side tubes, smoke): redrawn only when something it shows changes
+                const act = brk >= 0 || pbrk >= 0;
+                const key = vals[0] + '|' + vals[2] + '|' + vals[3] + '|' + gNum + '|' + (act ? brk + ',' + pbrk : 'idle') + '|' + (x.smAct ? 1 : 0);
+                if (force || key !== x.last) {
+                    x.last = key;
+                    x.c.uniform(x.ref, 'u_speed', [vals[0]]);
+                    x.c.uniform(x.ref, 'u_fuel', [vals[2]]);
+                    x.c.uniform(x.ref, 'u_oil', [vals[3]]);
+                    sendAnim(0, 0);
+                    sendAux();
+                    x.smAct = act;
+                }
+            } else {
+                // the whole theme in one layer (0), or only the rev tube, fan and valve (2): redrawn on every tick
                 const key = vals.join('|');
                 if (force || key !== x.last) {
                     x.last = key;
@@ -2936,25 +2949,6 @@ class HudApp {
                 }
                 sendAnim(Math.round(x.fan * 100) / 100, Math.round(x.clock * 20) / 20);
                 sendAux();
-            } else if (mode === 3) {
-                // the blow-off smoke: only redrawn while an upshift is running (plus once more when it ends)
-                const act = brk >= 0 || pbrk >= 0;
-                if (force || act || x.smAct) { sendAnim(0, 0); sendAux(); x.smAct = act; }
-            } else if (mode === 4) {
-                // the speed bar: redrawn when the speed changes
-                if (force || vals[0] !== x.last) { x.last = vals[0]; x.c.uniform(x.ref, 'u_speed', [vals[0]]); }
-            } else if (mode === 5) {
-                // the gear ring: redrawn when the gear changes
-                if (force || gNum !== x.last) { x.last = gNum; x.c.uniform(x.ref, 'u_aux', [0, -1, 0, gNum]); }
-            } else if (mode === 6) {
-                // the boost and fuel tubes: the boost surface ripples a little, so about 10 redraws a second
-                const clk = Math.round(x.clock * 10) / 10, key = vals[2] + '|' + vals[3] + '|' + clk;
-                if (force || key !== x.last) {
-                    x.last = key;
-                    x.c.uniform(x.ref, 'u_fuel', [vals[2]]);
-                    x.c.uniform(x.ref, 'u_oil', [vals[3]]);
-                    x.c.uniform(x.ref, 'u_anim', [0, clk, 0, -1]);
-                }
             }
         } else if (w.type === 'vdash') {
             const T = w.tach, q = (v) => Math.round(Math.min(1, Math.max(0, v)) * 400) / 400;

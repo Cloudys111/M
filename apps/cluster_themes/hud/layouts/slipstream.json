@@ -5,15 +5,15 @@
   "_about": "Wind and air over a black backdrop with a glass tube across the top for the revs (blue low, red high), made for the 1920x660 content layer. The tube flares open at its left end like a trumpet that catches the wind, with a fan just inside it that spins up the faster the revs climb; a short blow-off valve under it vents a jet of air and a puff of smoke on every upshift, and the screen shakes harder the faster the revs were climbing. With the engine off nothing moves any air. One shader draws everything that isn't text (shaders.js rglass): the air tube, intake, fan, valve and jet, a ring round the gear that fills with the revs, the speed bar, and boost and fuel tubes. While the Waze map shows inside the theme ('Show Waze map inside the theme', 'mapUp') it is cut see-through over the map ('hole', 'holeInset', 'holeRadius') and the speed moves to the right of it. Fonts and colors are the Sport theme's. Widget reference: shared/hud.js header.",
   "widgets": [
     {
-      "id": "bg",
-      "type": "fill",
+      "id": "rain",
+      "type": "rglass",
       "class": "content",
-      "z": 0,
+      "z": 1,
       "x": 0,
       "y": 0,
       "w": 1920,
       "h": 660,
-      "color": "bg",
+      "rpmMax": 7000,
       "hole": [
         660,
         176,
@@ -22,76 +22,21 @@
       ],
       "holeWhen": "mapUp",
       "holeInset": 10,
-      "holeRadius": 70
+      "holeRadius": 70,
+      "mode": 7
     },
     {
       "id": "rain_tube",
       "type": "rglass",
       "class": "content",
       "z": 2,
-      "x": 170,
-      "y": 40,
-      "w": 1480,
-      "h": 160,
+      "x": 120,
+      "y": 36,
+      "w": 1530,
+      "h": 184,
       "rpmMax": 7000,
-      "mode": 2
-    },
-    {
-      "id": "rain_smoke",
-      "type": "rglass",
-      "class": "content",
-      "z": 2,
-      "x": 150,
-      "y": 165,
-      "w": 650,
-      "h": 495,
-      "rpmMax": 7000,
-      "mode": 3
-    },
-    {
-      "id": "rain_bar",
-      "type": "rglass",
-      "class": "content",
-      "z": 2,
-      "x": 440,
-      "y": 440,
-      "w": 1040,
-      "h": 190,
-      "rpmMax": 7000,
-      "mode": 4,
-      "hole": [
-        660,
-        176,
-        600,
-        404
-      ],
-      "holeWhen": "mapUp",
-      "holeInset": 10,
-      "holeRadius": 70
-    },
-    {
-      "id": "rain_ring",
-      "type": "rglass",
-      "class": "content",
-      "z": 2,
-      "x": 94,
-      "y": 214,
-      "w": 252,
-      "h": 252,
-      "rpmMax": 7000,
-      "mode": 5
-    },
-    {
-      "id": "rain_side",
-      "type": "rglass",
-      "class": "content",
-      "z": 2,
-      "x": 1590,
-      "y": 170,
-      "w": 230,
-      "h": 380,
-      "rpmMax": 7000,
-      "mode": 6
+      "mode": 2,
+      "conn": 1
     },
     {
       "id": "rpm0",

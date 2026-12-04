@@ -1818,7 +1818,7 @@ uniform vec4 u_aux;       // x: how hard the last upshift was 0..1 (the revs' cl
 uniform vec4 u_hole;      // map window x, y, w, h, already inset (w 0 = none)
 uniform float u_holeR;    // the hole's corner radius px
 uniform vec2 u_org;       // where this layer sits on the 1920 x 660 content area (the geometry below is in those coordinates)
-uniform float u_mode;     // which part this layer draws: 0 all, 1 backdrop, 2 rev tube + fan + valve, 3 blow-off smoke, 4 speed bar, 5 gear ring, 6 boost + fuel tubes
+uniform float u_mode;     // which part this layer draws: 0 everything, 2 the rev tube + fan + valve (a small see-through layer on top), 7 everything else (the full-size layer underneath)
 
 const float TX = 380.0;   // the rpm tube: left, top, width, height
 const float TY = 96.0;
@@ -1873,9 +1873,10 @@ void main() {
     vec2 p0 = pl + u_org;                // the same point on the content area
     vec2 p = p0;
     bool mAll = u_mode < 0.5;
-    bool mBk = mAll || abs(u_mode - 1.0) < 0.5;
+    bool mRest = abs(u_mode - 7.0) < 0.5;
+    bool mBk = mAll || mRest;            // the opaque backdrop, the smoke, the speed bar, the gear ring and the side tubes
     bool mTb = mAll || abs(u_mode - 2.0) < 0.5;
-    bool mSm = mAll || abs(u_mode - 3.0) < 0.5;
+    bool mSm = mBk;
     vec4 c = mBk ? vec4(0.0, 0.0, 0.0, 1.0) : vec4(0.0);
     float t = u_anim.y;
     float te = u_anim.w >= 0.0 ? u_anim.w * 2.0 : 99.0;     // seconds since the upshift
@@ -1885,7 +1886,7 @@ void main() {
     float af = smoothstep(0.03, 0.08, u_rpm);                // 0 with the engine off, 1 from idle up: nothing moves air when the car is off
     float sg = u_anim.z;
     bool open = u_hole.z > 0.0;
-    if (te < 1.0 && !(mBk && !mAll)) {
+    if (te < 1.0) {
         // the screen shakes on a gear change: harder and longer the faster the revs were climbing
         float sh = max(0.0, 1.0 - te / (0.18 + 0.3 * k)) * (1.0 + 19.0 * pow(k, 1.15));
         p += vec2(sin(te * 1130.0), cos(te * 971.0)) * sh;
@@ -2086,7 +2087,7 @@ void main() {
     }
     // the speed bar under the speed, filling along BMW's scale; while the map shows it moves down to the bottom
     float by = open ? 598.0 : 475.0;
-    if ((mAll || abs(u_mode - 4.0) < 0.5) && abs(p.y - by) < 24.0) {
+    if (mBk && abs(p.y - by) < 24.0) {
         float bdb = sdRB(p, vec2(960.0, by), vec2(480.0, 6.0), 5.0);
         c = over(vec4(0.05, 0.09, 0.2, 0.9 * cov(bdb)), c);
         float xe2 = 480.0 + 960.0 * u_speed;
@@ -2100,7 +2101,7 @@ void main() {
     }
 
     // the ring round the gear: fills with the revs (270 degrees, clockwise from the bottom left)
-    if (mAll || abs(u_mode - 5.0) < 0.5) {
+    if (mBk) {
         vec2 d = p - vec2(220.0, 340.0);
         float r = length(d);
         if (abs(r - 86.0) < 6.0) {
@@ -2117,13 +2118,13 @@ void main() {
     }
 
     // fuel and oil: two glass tubes on the right, water filling from the bottom
-    if (mAll || abs(u_mode - 6.0) < 0.5) for (int i = 0; i < 2; i++) {
+    if (mBk) for (int i = 0; i < 2; i++) {
         float cx = i == 0 ? 1650.0 : 1760.0;
         float val = i == 0 ? u_oil : u_fuel;
         float tb = abs(p.x - cx) < 30.0 ? sdRB(p, vec2(cx, 360.0), vec2(20.0, 160.0), 20.0) : 9.0;
         if (tb < 2.0) {
             c = over(vec4(0.04, 0.07, 0.16, 0.9 * cov(tb)), c);
-            float ye = 520.0 - 320.0 * val + (i == 0 ? 1.6 * sin(p.x * 0.18 + t * 2.0) : 0.0);
+            float ye = 520.0 - 320.0 * val;
             if (p.y > ye && tb < 0.0 && val > 0.005) {
                 vec3 col = i == 1 ? mix(vec3(0.5, 0.78, 1.0), vec3(0.16, 0.4, 1.0), (p.y - 200.0) / 320.0) : mix(vec3(1.0, 0.62, 0.15), vec3(1.0, 0.45, 0.1), (p.y - 200.0) / 320.0);
                 c = over(vec4(col, 0.95 * cov(tb + 1.0)), c);
