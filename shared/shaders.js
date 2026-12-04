@@ -1918,6 +1918,7 @@ void main() {
         float kj = j == 0 ? k : kp;
         if (tj < 1.7 && p.y > 170.0 && abs(p.x - VX) < 300.0) {
             // the smoke: soft billowing clouds blown down from the valve, each spreading as it slows. The harder the upshift (the higher the revs), the more clouds, the bigger and thicker they are
+            vec3 sc = mix(tubeCol(TX + TW * u_rpm), vec3(1.0), 0.4);           // the smoke takes the colour of the air in the tube at that rev, paler
             float kb = 0.3 + 0.7 * sqrt(kj);                                 // a mid-rev upshift still gives a good puff
             float fade = smoothstep(0.0, 0.08, tj) * (1.0 - smoothstep(0.55, 1.6, tj)) * (0.5 + 0.5 * kb);
             float nP = 1.6 + 1.4 * kb;
@@ -1936,7 +1937,7 @@ void main() {
                         d2 = dot(dq, dq);
                         vec2 sq = dq - vec2((fi - 1.0) * 0.9 + (hs - 0.5) * 0.4, -0.3);
                         float body = exp(-d2 * 1.5) + 0.35 * exp(-pow(sqrt(d2) - 0.85, 2.0) * 12.0) + 0.7 * kb * exp(-dot(sq, sq) * 3.0);   // a soft core, a brighter curling rim and a second lobe that grows with the revs               // a soft core and a brighter curling rim
-                        c = over(vec4(mix(vec3(0.82, 0.92, 1.0), vec3(1.0), 0.5 * exp(-d2 * 3.0)), 0.5 * fade * body * smoothstep(176.0, 240.0, p.y) * (1.0 - smoothstep(GY - 200.0, GY - 40.0, p.y))), c);
+                        c = over(vec4(mix(sc, vec3(1.0), 0.3 * exp(-d2 * 3.0)), 0.5 * fade * body * smoothstep(176.0, 240.0, p.y) * (1.0 - smoothstep(GY - 200.0, GY - 40.0, p.y))), c);
                     }
                 }
             }
@@ -2003,6 +2004,8 @@ void main() {
                     c = over(vec4(0.9, 0.96, 1.0, 0.42 * sw * (1.0 - 0.28 * fi) * cov(dw) * step(p.x, xw + 1.0) * smoothstep(456.0, 500.0, xw)), c);
                 }
             }
+            // the air by the valve flushes with the smoke's colour while it vents, so the two read as one effect
+            if (te < 1.4) c = over(vec4(mix(tubeCol(TX + TW * u_rpm), vec3(1.0), 0.4), (0.25 + 0.4 * sqrt(k)) * smoothstep(0.0, 0.12, te) * (1.0 - smoothstep(0.5, 1.3, te)) * exp(-abs(p.x - VX) / 120.0) * cov(bd + 1.0)), c);
             // the pull toward the valve while it is open
             if (o > 0.0) c = over(vec4(0.94, 0.98, 1.0, 0.6 * o * exp(-length(p - vec2(VX, 150.0)) / 22.0)), c);
             // a light sweep along the tube on an upshift
@@ -2018,13 +2021,13 @@ void main() {
     p = po;
     // the fan, just inside the flare: a short glass cylinder with the thick blades turning in it
     {
-        vec2 fq = (p - vec2(433.0, CY)) / SY;
+        vec2 fq = vec2(p.x - 423.5, p.y - CY) / vec2(SY * 0.9, SY);   // a little narrower, and moved left so there is a gap to the valve while it stays in the straight tube
         if (abs(fq.x) < 21.0 && abs(fq.y) < 28.0) {
             float w = (2.2 + 37.0 * sg) * af;
             float bl = clamp((w - 26.0) / 16.0, 0.0, 0.45);
             float al = 1.0 - bl * 0.5;
             float th = u_anim.x;
-            c = over(vec4(0.012, 0.03, 0.1, 0.93 * step(abs(fq.x), 9.0) * step(abs(fq.y), 24.0)), c);
+            c = over(vec4(0.012, 0.03, 0.1, 0.94 * cov(sdRB(fq, vec2(1.0, 0.0), vec2(14.0, 26.0), 7.0))), c);   // the dark backing now covers the whole blade disc, with soft rounded edges
             c = over(vec4(0.47, 0.63, 0.9, 0.45 * cov(abs(ed(fq - vec2(8.0, 0.0), vec2(10.0, 25.0))) - 0.9)), c);
             if (length(vec2(fq.x / 12.0, fq.y / 25.5)) < 1.0) {
                 // each blade is drawn at three recent angles and blended, so a frame that comes late (the cluster draws unevenly) leaves a motion trail instead of a jump
