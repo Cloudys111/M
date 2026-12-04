@@ -1906,9 +1906,9 @@ void main() {
                 float age = te - h2 * 0.45;
                 if (age > 0.0 && age < life) {
                     float vx = (h3 - 0.5) * 190.0;
-                    vec2 hd = vec2(VX + vx * age * 0.35, 182.0 + (1100.0 + 600.0 * h1) * (0.7 + 0.5 * k) * age);
-                    vec2 tl = vec2(hd.x - vx * 0.05, max(182.0, hd.y - (22.0 + 38.0 * h2) * (0.7 + 0.6 * k)));
-                    c = over(vec4(0.92, 0.97, 1.0, 0.35 * (1.0 - age / life) * cov(seg(p, hd, tl) - 1.0)), c);
+                    vec2 hd = vec2(VX + vx * age * 0.35, 182.0 + (1100.0 + 600.0 * h1) * (0.5 + 0.7 * k) * age);
+                    vec2 tl = vec2(hd.x - vx * 0.05, max(182.0, hd.y - (22.0 + 38.0 * h2) * (0.45 + 0.85 * k)));
+                    c = over(vec4(0.92, 0.97, 1.0, (0.14 + 0.26 * k) * (1.0 - age / life) * cov(seg(p, hd, tl) - 1.0)), c);
                 }
             }
     }
@@ -1918,17 +1918,17 @@ void main() {
         float kj = j == 0 ? k : kp;
         if (tj < 1.7 && p.y > 170.0 && abs(p.x - VX) < 300.0) {
             // the smoke: a few soft white clouds blown down from the valve, each spreading as it slows, like puffs of air
-            float fade = smoothstep(0.0, 0.08, tj) * (1.0 - smoothstep(0.55, 1.6, tj)) * (0.6 + 0.4 * kj);
+            float fade = smoothstep(0.0, 0.08, tj) * (1.0 - smoothstep(0.55, 1.6, tj)) * (0.3 + 0.7 * kj);
             for (int i = 0; i < 3; i++) {
                 float sp = 1.0 - 0.28 * float(i);
-                float rb = 22.0 + 125.0 * tj * (0.65 + 0.35 * sp);
-                vec2 bc = vec2(VX + (float(i) - 1.0) * 9.0 * tj, 180.0 + 0.55 * rb + 390.0 * sp * (0.7 + 0.3 * kj) * pow(smoothstep(0.0, 1.2, tj), 0.85));
+                float rb = (14.0 + 8.0 * kj + 125.0 * tj * (0.65 + 0.35 * sp)) * (0.4 + 0.6 * kj);   // the puffs grow with how hard the upshift was (the revs)
+                vec2 bc = vec2(VX + (float(i) - 1.0) * 9.0 * tj, 180.0 + 0.55 * rb + 390.0 * sp * (0.4 + 0.6 * kj) * pow(smoothstep(0.0, 1.2, tj), 0.85));
                 vec2 dq = (p - bc) / vec2(rb * (0.4 + 0.6 * smoothstep(182.0, 330.0, p.y)), rb * 1.25);
                 if (dot(dq, dq) < 3.2) c = over(vec4(0.86, 0.95, 1.0, 0.55 * fade * smoothstep(176.0, 240.0, p.y) * (1.0 - smoothstep(GY - 200.0, GY - 40.0, p.y)) * exp(-dot(dq, dq) * 1.6)), c);
             }
             // a thin haze where it lands (only computed near the ground)
             if (p.y > GY - 130.0) {
-                float gl = smoothstep(0.75, 1.05, tj) * (1.0 - smoothstep(1.1, 1.65, tj)) * (1.0 - smoothstep(150.0, 290.0, abs(p.x - VX))) * exp(-pow((p.x - VX) / (50.0 + 90.0 * tj), 2.0)) * exp(-pow((p.y - (GY - 45.0)) / 24.0, 2.0)) * (1.0 - smoothstep(GY - 15.0, GY + 8.0, p.y));
+                float gl = smoothstep(0.3, 0.7, kj) * smoothstep(0.75, 1.05, tj) * (1.0 - smoothstep(1.1, 1.65, tj)) * (1.0 - smoothstep(150.0, 290.0, abs(p.x - VX))) * exp(-pow((p.x - VX) / (50.0 + 90.0 * tj), 2.0)) * exp(-pow((p.y - (GY - 45.0)) / 24.0, 2.0)) * (1.0 - smoothstep(GY - 15.0, GY + 8.0, p.y));
                 c = over(vec4(0.8, 0.92, 1.0, 0.2 * gl), c);
             }
         }
@@ -1938,9 +1938,9 @@ void main() {
         for (int i = 0; i < 2; i++) {
             float kk = (te - 0.12 * float(i)) / 0.5;
             if (kk > 0.0 && kk < 1.0) {
-                vec2 rr = vec2(18.0 + kk * 130.0, 5.0 + kk * 26.0);
+                vec2 rr = vec2(18.0 + kk * 130.0, 5.0 + kk * 26.0) * (0.45 + 0.55 * k);
                 float d = ed(p - vec2(VX, 182.0 + kk * 40.0), rr);
-                c = over(vec4(0.84, 0.93, 1.0, 0.8 * (1.0 - kk) * cov(abs(d) - (0.3 + 1.2 * (1.0 - kk)))), c);
+                c = over(vec4(0.84, 0.93, 1.0, (0.3 + 0.5 * k) * (1.0 - kk) * cov(abs(d) - (0.3 + 1.2 * (1.0 - kk)))), c);
             }
         }
     }

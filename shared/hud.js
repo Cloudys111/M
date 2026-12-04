@@ -2886,6 +2886,7 @@ class HudApp {
             // how fast the revs climb (rpm per second) -> 0..1 "surge": more rain, falling faster
             const rate = isNum(rpm) && isNum(x.rpmPrev) && dt > 0 ? (rpm - x.rpmPrev) / dt : 0;
             x.rpmPrev = isNum(rpm) ? rpm : null;
+            x.rpmPk = isNum(rpm) ? Math.max(rpm, (x.rpmPk || 0) - 3000 * dt) : 0;
             x.rate = (x.rate || 0) + (rate - (x.rate || 0)) * Math.min(1, dt * 5);
             x.surge = (x.surge || 0) + (Math.min(1, Math.max(0, x.rate / 3800)) - (x.surge || 0)) * Math.min(1, dt * 6);
             // the intake fan's angle: it idles slowly and spins up the faster the revs climb; with the engine off (under about 250 rpm) it stops and no air moves
@@ -2901,7 +2902,7 @@ class HudApp {
                 x.prevShk = x.shk || 0;
                 x.brkT = now;
                 // how hard this upshift was: mostly how fast the revs were climbing, a little how high they were (the shake and the air jet scale with it)
-                x.shk = Math.min(1, Math.max(0, 0.8 * x.surge + 0.2 * Math.min(1, Math.max(0, (isNum(rpm) ? rpm : 0) / 7000))));
+                x.shk = Math.min(1, Math.max(0, 0.2 * x.surge + 0.8 * Math.min(1, Math.max(0, (x.rpmPk || 0) / 6000))));
             }
             x.gPrev = gNow;
             const brk = x.brkT && now - x.brkT < 2000 ? Math.round((now - x.brkT) / 2000 * 100) / 100 : -1;
