@@ -1817,6 +1817,8 @@ uniform vec4 u_anim;      // fan angle 0..6.283 rad, time 0..100 s, surge 0..1 (
 uniform vec4 u_aux;       // x: how hard the last upshift was 0..1 (the revs' climb rate), the shake and the jet scale with it; y: the upshift before it, 0..1 over 2 s (below 0: none), z: how hard that one was
 uniform vec4 u_hole;      // map window x, y, w, h, already inset (w 0 = none)
 uniform float u_holeR;    // the hole's corner radius px
+uniform vec2 u_org;       // where this layer sits on the 1920 x 660 content area (the geometry below is in those coordinates)
+uniform float u_mode;     // which part this layer draws: 0 all, 1 backdrop, 2 rev tube + fan + valve, 3 blow-off smoke, 4 speed bar, 5 gear ring, 6 boost + fuel tubes
 
 const float TX = 380.0;   // the rpm tube: left, top, width, height
 const float TY = 96.0;
@@ -1830,8 +1832,8 @@ const float IX = 322.0;   // the mouth of the intake
 const float VX = 474.0;   // the blow-off valve
 
 float cov(float d) { return clamp(0.5 - d, 0.0, 1.0); }
-// the backdrop is always opaque (the map hole is cut at the very end), so blending is a plain mix
-vec4 over(vec4 top, vec4 under) { return vec4(mix(under.rgb, top.rgb, top.a), 1.0); }
+// c is kept premultiplied while drawing (the small overlay layers start see-through) and made straight alpha at the end
+vec4 over(vec4 top, vec4 under) { return vec4(top.rgb * top.a, top.a) + under * (1.0 - top.a); }
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float sdRB(vec2 p, vec2 c, vec2 hs, float r) {
     vec2 q = abs(p - c) - hs + vec2(r);
@@ -1867,16 +1869,278 @@ float blade(vec2 q, float th) {
 }
 
 void main() {
-    vec2 p = v_uv * u_size + vec2(322.0, 60.0);
-    vec4 c = vec4(0.0, 0.0, 0.0, 1.0);
-    float inT = step(380.0, p.x) * step(p.x, 380.0 + 1160.0 * u_rpm) * step(abs(p.y - 126.0), 30.0);
-    c = vec4(mix(c.rgb, vec3(0.2, 0.5, 1.0), inT), 1.0);
-    vec2 f = p - vec2(433.0, 126.0);
-    float a = u_anim.x;
-    vec2 r = vec2(cos(a) * f.x + sin(a) * f.y, -sin(a) * f.x + cos(a) * f.y);
-    float blade = step(abs(r.y), 3.0) * step(abs(r.x), 24.0);
-    c = mix(c, vec4(1.0), blade);
-    gl_FragColor = c;
+    vec2 pl = v_uv * u_size;             // this layer's own pixels (the map hole is given in them)
+    vec2 p0 = pl + u_org;                // the same point on the content area
+    vec2 p = p0;
+    bool mAll = u_mode < 0.5;
+    bool mBk = mAll || abs(u_mode - 1.0) < 0.5;
+    bool mTb = mAll || abs(u_mode - 2.0) < 0.5;
+    bool mSm = mAll || abs(u_mode - 3.0) < 0.5;
+    vec4 c = mBk ? vec4(0.0, 0.0, 0.0, 1.0) : vec4(0.0);
+    float t = u_anim.y;
+    float te = u_anim.w >= 0.0 ? u_anim.w * 2.0 : 99.0;     // seconds since the upshift
+    float k = u_aux.x;                                       // how hard it was
+    float tp = u_aux.y >= 0.0 ? u_aux.y * 2.0 : 99.0;        // the upshift before that one: seconds since, and how hard it was
+    float kp = u_aux.z;
+    float af = smoothstep(0.03, 0.08, u_rpm);                // 0 with the engine off, 1 from idle up: nothing moves air when the car is off
+    float sg = u_anim.z;
+    bool open = u_hole.z > 0.0;
+    if (te < 1.0 && !(mBk && !mAll)) {
+        // the screen shakes on a gear change: harder and longer the faster the revs were climbing
+        float sh = max(0.0, 1.0 - te / (0.18 + 0.3 * k)) * (1.0 + 19.0 * pow(k, 1.15));
+        p += vec2(sin(te * 1130.0), cos(te * 971.0)) * sh;
+    }
+
+    // the soft blue glow in the middle and two faint diagonal light bands
+    if (mBk) {
+        float rg = length((p - vec2(960.0, 330.0)) / vec2(900.0, 900.0));
+        float bf = 1.0 - 0.9 * smoothstep(520.0, 660.0, p0.y);   // the glow and bands fade out toward the bottom of the layer, so they don't end in a line where the strip row starts
+        c = over(vec4(0.07, 0.16, 0.43, 0.4 * bf * (1.0 - smoothstep(0.06, 1.0, rg))), c);
+        float dg = p.x + p.y * 0.55;
+        c = over(vec4(0.6, 0.75, 1.0, 0.09 * bf * ((1.0 - smoothstep(30.0, 80.0, abs(dg - 560.0))) + (1.0 - smoothstep(40.0, 110.0, abs(dg - 1900.0))))), c);
+    }
+
+    float o = clamp(te / 0.06, 0.0, 1.0) * (1.0 - smoothstep(0.45, 0.65, te));   // the valve's opening
+    float dip = smoothstep(0.0, 0.42, te) * (1.0 - smoothstep(0.85, 1.55, te));    // the air level drops quickly, then refills
+
+    if (mSm) {
+    // the jet: thin streaks of air shot down from under the valve, and a soft puff of smoke that spreads out below
+    if (te < 1.7 && p.y > 170.0 && abs(p.x - VX) < 70.0) {
+            // the streaks stay within a narrow column, so only those pixels run the loop (it is the costly part)
+            if (abs(p.x - VX) < 70.0) for (int i = 0; i < 8; i++) {
+                float fi = float(i);
+                float h1 = hash(vec2(fi, 51.0)), h2 = hash(vec2(fi, 57.0)), h3 = hash(vec2(fi, 63.0));
+                float life = 0.16 + 0.14 * h1;
+                float age = te - h2 * 0.45;
+                if (age > 0.0 && age < life) {
+                    float vx = (h3 - 0.5) * 190.0;
+                    vec2 hd = vec2(VX + vx * age * 0.35, 182.0 + (1100.0 + 600.0 * h1) * (0.5 + 0.7 * k) * age);
+                    vec2 tl = vec2(hd.x - vx * 0.05, max(182.0, hd.y - (22.0 + 38.0 * h2) * (0.45 + 0.85 * k)));
+                    c = over(vec4(0.92, 0.97, 1.0, (0.14 + 0.26 * k) * (1.0 - age / life) * cov(seg(p, hd, tl) - 1.0)), c);
+                }
+            }
+    }
+    // an upshift that comes before the last one's smoke has gone leaves that smoke running: two events share this block (j 0 = the latest, 1 = the one before it)
+    for (int j = 0; j < 2; j++) {
+        float tj = j == 0 ? te : tp;
+        float kj = j == 0 ? k : kp;
+        if (tj < 1.7 && p.y > 170.0 && abs(p.x - VX) < 300.0) {
+            // the smoke: a few soft white clouds blown down from the valve, each spreading as it slows, like puffs of air
+            float fade = smoothstep(0.0, 0.08, tj) * (1.0 - smoothstep(0.55, 1.6, tj)) * (0.3 + 0.7 * kj);
+            for (int i = 0; i < 3; i++) {
+                float sp = 1.0 - 0.28 * float(i);
+                float rb = (14.0 + 8.0 * kj + 125.0 * tj * (0.65 + 0.35 * sp)) * (0.4 + 0.6 * kj);   // the puffs grow with how hard the upshift was (the revs)
+                vec2 bc = vec2(VX + (float(i) - 1.0) * 9.0 * tj, 180.0 + 0.55 * rb + 390.0 * sp * (0.4 + 0.6 * kj) * pow(smoothstep(0.0, 1.2, tj), 0.85));
+                vec2 dq = (p - bc) / vec2(rb * (0.4 + 0.6 * smoothstep(182.0, 330.0, p.y)), rb * 1.25);
+                if (dot(dq, dq) < 3.2) c = over(vec4(0.86, 0.95, 1.0, 0.55 * fade * smoothstep(176.0, 240.0, p.y) * (1.0 - smoothstep(GY - 200.0, GY - 40.0, p.y)) * exp(-dot(dq, dq) * 1.6)), c);
+            }
+            // a thin haze where it lands (only computed near the ground)
+            if (p.y > GY - 130.0) {
+                float gl = smoothstep(0.3, 0.7, kj) * smoothstep(0.75, 1.05, tj) * (1.0 - smoothstep(1.1, 1.65, tj)) * (1.0 - smoothstep(150.0, 290.0, abs(p.x - VX))) * exp(-pow((p.x - VX) / (50.0 + 90.0 * tj), 2.0)) * exp(-pow((p.y - (GY - 45.0)) / 24.0, 2.0)) * (1.0 - smoothstep(GY - 15.0, GY + 8.0, p.y));
+                c = over(vec4(0.8, 0.92, 1.0, 0.2 * gl), c);
+            }
+        }
+    }
+    // two rings of air spreading out under the valve
+    if (te < 0.8 && p.y > 178.0 && p.y < 270.0 && abs(p.x - VX) < 175.0) {
+        for (int i = 0; i < 2; i++) {
+            float kk = (te - 0.12 * float(i)) / 0.5;
+            if (kk > 0.0 && kk < 1.0) {
+                vec2 rr = vec2(18.0 + kk * 130.0, 5.0 + kk * 26.0) * (0.45 + 0.55 * k);
+                float d = ed(p - vec2(VX, 182.0 + kk * 40.0), rr);
+                c = over(vec4(0.84, 0.93, 1.0, (0.3 + 0.5 * k) * (1.0 - kk) * cov(abs(d) - (0.3 + 1.2 * (1.0 - kk)))), c);
+            }
+        }
+    }
+
+    }
+    if (mTb) {
+    // the rev tube
+    vec2 po = p;
+    p = vec2(p.x, CY + (p.y - CY) / SY);   // tube space
+    float bd = 9.0;
+    if (p.y < 190.0 && p.x > IX - 4.0 && p.x < 1620.0) bd = tubeD(p);   // everything else skips the tube maths
+    if (bd < 2.0) {
+        c = over(vec4(0.04, 0.07, 0.16, 0.9 * cov(bd)), c);
+        float xe0 = TX + TW * u_rpm;
+        float xe = mix(xe0, min(xe0, TX + 100.0), 0.9 * dip);
+        if (bd < 0.0 && p.x > IX && af > 0.001) {
+            // the air: a glowing column that goes soft at its front
+            float fa = 0.85 * (1.0 - smoothstep(xe - 40.0, xe + 80.0, p.x));
+            float vy = clamp((p.y - TY) / TH, 0.0, 1.0);
+            vec3 col = tubeCol(min(p.x, xe));
+            // glass shading over the flare and the tube together: a bright top, clear middle, darker underside
+            col = (col + vec3(0.22 * clamp(1.0 - vy * 2.0, 0.0, 1.0))) * (1.0 - 0.5 * clamp(vy - 0.5, 0.0, 0.5));
+            col += vec3(0.5) * exp(-abs(p.x - xe) / 18.0) * 0.12;
+            // fine streaks of air flowing along, quicker with the revs
+            for (int i = 0; i < 2; i++) {
+                float fi = float(i);
+                float row = floor((p.y - 98.0) / 6.0 + fi * 0.5);
+                float h = hash(vec2(row, 3.0 + fi * 11.0));
+                float sp = (120.0 + u_rpm * 350.0 + h * 140.0) * af;
+                float q = mod(p.x - IX - t * sp - h * 500.0, 520.0) - 520.0;
+                float ln = 40.0 + 70.0 * h;
+                float yc = 98.0 + (row + 0.5) * 6.0 - fi * 3.0;
+                if (q > -ln) col += vec3(0.9) * (1.0 + q / ln) * (0.16 + 0.12 * h + 0.1 * sg) * cov(abs(p.y - yc) - 0.7) * step(0.35, h);
+            }
+            c = over(vec4(col, fa * af * cov(bd + 1.0)), c);
+            // while the level drops the air thins out into drifting smoke between the new level and where it was
+            c = over(vec4(0.8, 0.9, 1.0, 0.5 * dip * (1.0 - dip) * smoothstep(xe - 20.0, xe + 60.0, p.x) * (1.0 - smoothstep(xe0 - 120.0, xe0 + 30.0, p.x)) * (0.45 + 0.55 * sin(p.x * 0.04 - t * 5.0 + p.y * 0.25))), c);
+            // pressure waves: thin curved ripples let go from the front of the air as the valve vents, traveling back toward the intake and fading
+            if (te < 1.2) {
+                float sw = smoothstep(0.0, 0.06, te) * (1.0 - smoothstep(0.5, 1.2, te));
+                for (int i = 0; i < 3; i++) {
+                    float fi = float(i);
+                    float tw = max(0.0, te - 0.07 * fi);
+                    float xw = xe - 14.0 - tw * 300.0;
+                    float dw = abs(ed(p - vec2(xw, CY), vec2(9.0, 24.0))) - 0.9;
+                    c = over(vec4(0.9, 0.96, 1.0, 0.42 * sw * (1.0 - 0.28 * fi) * cov(dw) * step(p.x, xw + 1.0) * smoothstep(456.0, 500.0, xw)), c);
+                }
+            }
+            // the pull toward the valve while it is open
+            if (o > 0.0) c = over(vec4(0.94, 0.98, 1.0, 0.6 * o * exp(-length(p - vec2(VX, 150.0)) / 22.0)), c);
+            // a light sweep along the tube on an upshift
+            if (te < 1.0) c = over(vec4(1.0, 1.0, 1.0, 0.2 * clamp(1.0 - abs(p.x - (IX + te * (TX + TW - IX))) / 120.0, 0.0, 1.0)), c);
+            // a glow where the fan pushes the air in
+            c = over(vec4(0.6, 0.78, 1.0, 0.5 * af * (0.5 + u_rpm) * (0.55 + 0.45 * sin(t * 10.0)) * exp(-length((p - vec2(IX + 30.0, CY)) / vec2(64.0, 50.0)) * 2.2)), c);
+        }
+        // 1000 rpm dividers
+        float kd = (p.x - TX) / (TW / 7.0);
+        if (kd > 0.0 && kd < 7.02 && p.x > TX - 1.0 && abs(fract(kd + 0.5) - 0.5) * (TW / 7.0) < 1.0 && abs(p.y - CY) < TH * 0.5) c = over(vec4(1.0, 1.0, 1.0, 0.1), c);
+        c = over(vec4(0.78, 0.88, 1.0, 0.8 * cov(abs(bd) - 1.2)), c);
+    }
+    p = po;
+    // the fan, just inside the flare: a short glass cylinder with the thick blades turning in it
+    {
+        vec2 fq = (p - vec2(433.0, CY)) / SY;
+        if (abs(fq.x) < 21.0 && abs(fq.y) < 28.0) {
+            float w = (2.2 + 37.0 * sg) * af;
+            float bl = clamp((w - 26.0) / 16.0, 0.0, 0.45);
+            float al = 1.0 - bl * 0.5;
+            float th = u_anim.x;
+            c = over(vec4(0.012, 0.03, 0.1, 0.93 * step(abs(fq.x), 9.0) * step(abs(fq.y), 24.0)), c);
+            c = over(vec4(0.47, 0.63, 0.9, 0.45 * cov(abs(ed(fq - vec2(8.0, 0.0), vec2(10.0, 25.0))) - 0.9)), c);
+            if (length(vec2(fq.x / 12.0, fq.y / 25.5)) < 1.0) {
+                // each blade is drawn at three recent angles and blended, so a frame that comes late (the cluster draws unevenly) leaves a motion trail instead of a jump
+                float ft = 0.0, fo = 0.0;
+                for (int i = 0; i < 3; i++) {
+                    float ti = th - (0.05 + 0.2 * clamp(sg * 1.5, 0.0, 1.0)) * float(i);
+                    float df = blade(fq, ti);
+                    ft += cov(df);
+                    fo += cov(abs(df) - 0.7);
+                }
+                c = over(vec4(0.055, 0.13, 0.43, al * cov(blade(fq - vec2(6.0, 0.0), th - 0.1))), c);
+                vec3 fc = mix(vec3(0.8, 0.89, 1.0), vec3(0.37, 0.57, 0.96), clamp((fq.x + 12.0) / 24.0, 0.0, 1.0));
+                c = over(vec4(mix(fc, vec3(0.02, 0.05, 0.16), 0.75 * fo * 0.34), al * ft * 0.34), c);
+                c = over(vec4(0.59, 0.75, 0.98, bl * 0.18), c);
+            }
+            c = over(vec4(0.065, 0.14, 0.43, 0.98 * cov(length(vec2((fq.x - 6.0) / 4.5, fq.y / 8.0)) * 4.5 - 4.5)), c);
+            c = over(vec4(0.65, 0.78, 0.97, 0.98 * cov(length(vec2(fq.x / 4.5, fq.y / 8.0)) * 4.5 - 4.5)), c);
+            c = over(vec4(0.16, 0.42, 1.0, cov(length(vec2(fq.x / 1.8, fq.y / 3.2)) * 1.8 - 1.8)), c);
+            c = over(vec4(0.59, 0.73, 0.96, 0.55 * cov(abs(abs(fq.y) - 25.0) - 0.9) * step(abs(fq.x), 8.0)), c);
+            c = over(vec4(0.8, 0.88, 1.0, 0.72 * cov(abs(ed(fq + vec2(8.0, 0.0), vec2(10.0, 25.0))) - 1.0)), c);
+        }
+    }
+
+    // the wind curling into the mouth from the left: curved streaks pulled toward the open end
+    if (af > 0.001 && p.x < IX + 6.0) {
+        float pr = af * clamp(0.18 + u_rpm * 0.7 + sg * 0.5, 0.0, 1.0);
+        for (int i = 0; i < 4; i++) {
+            float fi = float(i);
+            float ph = t * (0.8 + 0.1 * fi) + hash(vec2(fi, 71.0)) * 3.0;
+            float cyc = floor(ph);
+            float s = fract(ph);
+            float hq = hash(vec2(fi + 7.0 * cyc, 77.0));
+            if (hq < pr) {
+                float a = 3.14159 + (hash(vec2(cyc, fi + 83.0)) - 0.5) * 2.1;
+                float D = 90.0 + 140.0 * hash(vec2(cyc, fi + 89.0));
+                vec2 s0 = vec2(max(6.0, IX + cos(a) * D * 1.4), clamp(CY + sin(a) * D * 0.55, 10.0, 650.0));
+                vec2 s1 = vec2(IX + (s0.x - IX) * 0.35, CY + (s0.y - CY) * 0.25);
+                vec2 e = vec2(IX - 14.0, CY);
+                float s2 = s * (0.55 + 0.45 * s);
+                float sb = max(0.0, s2 - 0.24);
+                vec2 ph1 = mix(mix(s0, s1, s2), mix(s1, e, s2), s2);
+                vec2 ph0 = mix(mix(s0, s1, sb), mix(s1, e, sb), sb);
+                c = over(vec4(0.63, 0.8, 1.0, 0.6 * (1.0 - s2 * 0.5) * cov(seg(p, ph0, ph1) - (1.1 - 0.6 * s2))), c);
+            }
+        }
+    }
+    // the lip of the trumpet
+    if (p.x < IX + 16.0 && abs(p.y - CY) < 70.0) {
+        float dl = ed(p - vec2(IX, CY), vec2(6.0, 44.0 * SY));
+        c = over(vec4(0.5, 0.75, 1.0, 0.3 * exp(-abs(dl) / 3.0) * step(p.x, IX + 10.0)), c);
+        c = over(vec4(0.8, 0.9, 1.0, 0.95 * cov(abs(dl) - 1.4)), c);
+    }
+    // the blow-off valve: a flange under the nub and a lip that drops open
+    if (p.y > 140.0 && p.y < 200.0 && abs(p.x - VX) < 70.0) {
+        float gap = o * 9.0;
+        float d1 = sdRB(p, vec2(VX, 161.5), vec2(31.0, 5.5), 4.0);
+        float d2 = sdRB(p, vec2(VX, 171.0 + gap), vec2(26.0, 4.0), 3.0);
+        c = over(vec4(0.5, 0.75, 1.0, 0.25 * exp(-max(min(d1, d2), 0.0) / 5.0)), c);
+        c = over(vec4(0.106, 0.153, 0.251, 0.98 * cov(d2)), c);
+        c = over(vec4(0.78, 0.88, 1.0, 0.9 * cov(abs(d2) - 0.9)), c);
+        c = over(vec4(0.106, 0.153, 0.251, 0.98 * cov(d1)), c);
+        c = over(vec4(0.78, 0.88, 1.0, 0.9 * cov(abs(d1) - 0.9)), c);
+        if (o > 0.0) c = over(vec4(0.92, 0.97, 1.0, 0.8 * o * exp(-length(p - vec2(VX, 172.0 + gap * 0.5)) / 12.0)), c);
+    }
+    }
+    // the speed bar under the speed, filling along BMW's scale; while the map shows it moves down to the bottom
+    float by = open ? 598.0 : 475.0;
+    if ((mAll || abs(u_mode - 4.0) < 0.5) && abs(p.y - by) < 24.0) {
+        float bdb = sdRB(p, vec2(960.0, by), vec2(480.0, 6.0), 5.0);
+        c = over(vec4(0.05, 0.09, 0.2, 0.9 * cov(bdb)), c);
+        float xe2 = 480.0 + 960.0 * u_speed;
+        if (p.x < xe2 && bdb < 0.0) c = over(vec4(mix(vec3(0.16, 0.4, 1.0), vec3(0.55, 0.8, 1.0), (p.x - 480.0) / 960.0), cov(bdb + 1.0)), c);
+        c = over(vec4(0.78, 0.88, 1.0, 0.7 * cov(abs(bdb) - 1.0)), c);
+        c = over(vec4(1.0, 1.0, 1.0, 0.95 * cov(abs(p.x - xe2) - 1.5) * step(by - 12.0, p.y) * step(p.y, by + 12.0) * step(0.001, u_speed)), c);
+        if (p.y > by + 7.0 && p.y < by + 16.0) {
+            float k = (p.x - 480.0) / 120.0;
+            if (k > -0.02 && k < 8.02 && abs(fract(k + 0.5) - 0.5) * 120.0 < 1.0) c = over(vec4(0.6, 0.72, 0.95, 0.6), c);
+        }
+    }
+
+    // the ring round the gear: fills with the revs (270 degrees, clockwise from the bottom left)
+    if (mAll || abs(u_mode - 5.0) < 0.5) {
+        vec2 d = p - vec2(220.0, 340.0);
+        float r = length(d);
+        if (abs(r - 86.0) < 6.0) {
+            float a = atan(d.y, d.x);
+            float k = mod(a - 2.35619, 6.28318) / 4.71239;
+            if (k <= 1.0) {
+                float kb = k * 8.0;
+                float seg = step(0.07, fract(kb)) * step(fract(kb), 0.93);
+                float lit = step(floor(kb), u_aux.w - 0.5);   // one bar per gear
+                vec3 col = mix(vec3(0.18, 0.42, 1.0), vec3(1.0, 0.17, 0.25), (floor(kb) + 0.5) / 8.0);
+                c = over(vec4(lit > 0.5 ? col : vec3(0.16, 0.2, 0.34), (lit > 0.5 ? 0.95 : 0.55) * seg * cov(abs(r - 86.0) - 5.0)), c);
+            }
+        }
+    }
+
+    // fuel and oil: two glass tubes on the right, water filling from the bottom
+    if (mAll || abs(u_mode - 6.0) < 0.5) for (int i = 0; i < 2; i++) {
+        float cx = i == 0 ? 1650.0 : 1760.0;
+        float val = i == 0 ? u_oil : u_fuel;
+        float tb = abs(p.x - cx) < 30.0 ? sdRB(p, vec2(cx, 360.0), vec2(20.0, 160.0), 20.0) : 9.0;
+        if (tb < 2.0) {
+            c = over(vec4(0.04, 0.07, 0.16, 0.9 * cov(tb)), c);
+            float ye = 520.0 - 320.0 * val + (i == 0 ? 1.6 * sin(p.x * 0.18 + t * 2.0) : 0.0);
+            if (p.y > ye && tb < 0.0 && val > 0.005) {
+                vec3 col = i == 1 ? mix(vec3(0.5, 0.78, 1.0), vec3(0.16, 0.4, 1.0), (p.y - 200.0) / 320.0) : mix(vec3(1.0, 0.62, 0.15), vec3(1.0, 0.45, 0.1), (p.y - 200.0) / 320.0);
+                c = over(vec4(col, 0.95 * cov(tb + 1.0)), c);
+            }
+            c = over(vec4(1.0, 1.0, 1.0, 0.25 * cov(abs(p.x - (cx - 9.0)) - 1.3) * step(215.0, p.y) * step(p.y, 505.0)), c);
+            c = over(vec4(0.78, 0.88, 1.0, 0.8 * cov(abs(tb) - 1.2)), c);
+        }
+    }
+
+    // the map window: a rounded hole cut out of everything, fading in out of black like BMW's own map view
+    if (u_hole.z > 0.0) {
+        vec2 hs = u_hole.zw * 0.5;
+        vec2 q = abs(pl - (u_hole.xy + hs)) - (hs - vec2(u_holeR));
+        float hd = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - u_holeR;
+        c *= smoothstep(-48.0, 0.0, hd);
+    }
+    gl_FragColor = vec4(c.rgb / max(c.a, 0.0001), c.a);
 }
 `;
 
