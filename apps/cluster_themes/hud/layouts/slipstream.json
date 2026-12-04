@@ -9,18 +9,11 @@
       "type": "rglass",
       "class": "content",
       "z": 1,
-      "x": 0,
-      "y": 0,
-      "w": 1920,
-      "h": 660,
+      "x": 322,
+      "y": 60,
+      "w": 1300,
+      "h": 140,
       "rpmMax": 7000,
-      "hole": [
-        660,
-        176,
-        600,
-        404
-      ],
-      "holeWhen": "mapUp",
       "holeInset": 10,
       "holeRadius": 70
     },
@@ -243,6 +236,7 @@
       "w": 600,
       "h": 115,
       "text": "{{speed}}",
+      "rate": 50,
       "font": "s_hero",
       "color": [
         255,
@@ -542,6 +536,7 @@
       "w": 250,
       "h": 68,
       "text": "{{speed}}",
+      "rate": 50,
       "font": "s_speed",
       "color": [
         255,
