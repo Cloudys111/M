@@ -5,16 +5,15 @@
   "_about": "Wind and air over a black backdrop with a glass tube across the top for the revs (blue low, red high), made for the 1920x660 content layer. The tube flares open at its left end like a trumpet that catches the wind, with a fan just inside it that spins up the faster the revs climb; a short blow-off valve under it vents a jet of air and a puff of smoke on every upshift, and the screen shakes harder the faster the revs were climbing. With the engine off nothing moves any air. One shader draws everything that isn't text (shaders.js rglass): the air tube, intake, fan, valve and jet, a ring round the gear that fills with the revs, the speed bar, and boost and fuel tubes. While the Waze map shows inside the theme ('Show Waze map inside the theme', 'mapUp') it is cut see-through over the map ('hole', 'holeInset', 'holeRadius') and the speed moves to the right of it. Fonts and colors are the Sport theme's. Widget reference: shared/hud.js header.",
   "widgets": [
     {
-      "id": "rain",
-      "type": "rglass",
+      "id": "bg",
+      "type": "fill",
       "class": "content",
-      "z": 1,
+      "z": 0,
       "x": 0,
       "y": 0,
       "w": 1920,
       "h": 660,
-      "rpmMax": 7000,
-      "mode": 1,
+      "color": "bg",
       "hole": [
         660,
         176,
