@@ -243,7 +243,6 @@
       "w": 600,
       "h": 115,
       "text": "{{speed}}",
-      "rate": 50,
       "font": "s_hero",
       "color": [
         255,
@@ -543,7 +542,6 @@
       "w": 250,
       "h": 68,
       "text": "{{speed}}",
-      "rate": 50,
       "font": "s_speed",
       "color": [
         255,
