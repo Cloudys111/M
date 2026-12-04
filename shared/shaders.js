@@ -1899,7 +1899,7 @@ void main() {
     // the jet: thin streaks of air shot down from under the valve, and a soft puff of smoke that spreads out below
     if (te < 1.7 && p.y > 170.0 && abs(p.x - VX) < 70.0) {
             // the streaks stay within a narrow column, so only those pixels run the loop (it is the costly part)
-            if (abs(p.x - VX) < 70.0) for (int i = 0; i < 8; i++) {
+            if (abs(p.x - VX) < 70.0) for (int i = 0; i < 6; i++) {
                 float fi = float(i);
                 float h1 = hash(vec2(fi, 51.0)), h2 = hash(vec2(fi, 57.0)), h3 = hash(vec2(fi, 63.0));
                 float life = 0.16 + 0.14 * h1;
@@ -1917,14 +1917,28 @@ void main() {
         float tj = j == 0 ? te : tp;
         float kj = j == 0 ? k : kp;
         if (tj < 1.7 && p.y > 170.0 && abs(p.x - VX) < 300.0) {
-            // the smoke: a few soft white clouds blown down from the valve, each spreading as it slows, like puffs of air
-            float fade = smoothstep(0.0, 0.08, tj) * (1.0 - smoothstep(0.55, 1.6, tj)) * (0.3 + 0.7 * kj);
+            // the smoke: soft billowing clouds blown down from the valve, each spreading as it slows. The harder the upshift (the higher the revs), the more clouds, the bigger and thicker they are
+            float kb = 0.3 + 0.7 * sqrt(kj);                                 // a mid-rev upshift still gives a good puff
+            float fade = smoothstep(0.0, 0.08, tj) * (1.0 - smoothstep(0.55, 1.6, tj)) * (0.5 + 0.5 * kb);
+            float nP = 1.6 + 1.4 * kb;
             for (int i = 0; i < 3; i++) {
-                float sp = 1.0 - 0.28 * float(i);
-                float rb = (14.0 + 8.0 * kj + 125.0 * tj * (0.65 + 0.35 * sp)) * (0.4 + 0.6 * kj);   // the puffs grow with how hard the upshift was (the revs)
-                vec2 bc = vec2(VX + (float(i) - 1.0) * 9.0 * tj, 180.0 + 0.55 * rb + 390.0 * sp * (0.4 + 0.6 * kj) * pow(smoothstep(0.0, 1.2, tj), 0.85));
-                vec2 dq = (p - bc) / vec2(rb * (0.4 + 0.6 * smoothstep(182.0, 330.0, p.y)), rb * 1.25);
-                if (dot(dq, dq) < 3.2) c = over(vec4(0.86, 0.95, 1.0, 0.55 * fade * smoothstep(176.0, 240.0, p.y) * (1.0 - smoothstep(GY - 200.0, GY - 40.0, p.y)) * exp(-dot(dq, dq) * 1.6)), c);
+                float fi = float(i);
+                float ti = tj - 0.045 * fi;                                  // the clouds leave one after another
+                if (fi < nP && ti > 0.0) {
+                    float hs = hash(vec2(fi, 17.0));
+                    float sp = 1.0 - 0.1 * fi;
+                    float rb = (16.0 + 10.0 * kb + 105.0 * ti * (0.65 + 0.35 * sp)) * (0.5 + 0.7 * kb);
+                    vec2 bc = vec2(VX + ((fi - 1.0) * 34.0 + (hs - 0.5) * 20.0) * ti * (0.4 + kb), 180.0 + 0.55 * rb + 370.0 * sp * (0.4 + 0.7 * kb) * pow(smoothstep(0.0, 1.2, ti), 0.85));
+                    vec2 dq = (p - bc) / vec2(rb * (0.4 + 0.6 * smoothstep(182.0, 330.0, p.y)), rb * 1.25);
+                    float d2 = dot(dq, dq);
+                    if (d2 < 4.0) {
+                        dq += 0.2 * vec2(sin(dq.y * 4.5 + ti * 4.0 + fi * 2.0), cos(dq.x * 4.0 + ti * 3.0 + fi * 1.3));   // billowy, uneven edges
+                        d2 = dot(dq, dq);
+                        vec2 sq = dq - vec2((fi - 1.0) * 0.9 + (hs - 0.5) * 0.4, -0.3);
+                        float body = exp(-d2 * 1.5) + 0.35 * exp(-pow(sqrt(d2) - 0.85, 2.0) * 12.0) + 0.7 * kb * exp(-dot(sq, sq) * 3.0);   // a soft core, a brighter curling rim and a second lobe that grows with the revs               // a soft core and a brighter curling rim
+                        c = over(vec4(mix(vec3(0.82, 0.92, 1.0), vec3(1.0), 0.5 * exp(-d2 * 3.0)), 0.5 * fade * body * smoothstep(176.0, 240.0, p.y) * (1.0 - smoothstep(GY - 200.0, GY - 40.0, p.y))), c);
+                    }
+                }
             }
             // a thin haze where it lands (only computed near the ground)
             if (p.y > GY - 130.0) {
@@ -1933,6 +1947,8 @@ void main() {
             }
         }
     }
+    // a quick white burst right under the valve as it opens, stronger with the revs
+    if (te < 0.35 && p.y > 172.0 && p.y < 300.0) c = over(vec4(0.95, 0.98, 1.0, min(1.0, 0.25 + 0.6 * k) * exp(-te * 12.0) * exp(-length((p - vec2(VX, 190.0)) / vec2(1.0, 1.6)) / 38.0)), c);
     // two rings of air spreading out under the valve
     if (te < 0.8 && p.y > 178.0 && p.y < 270.0 && abs(p.x - VX) < 175.0) {
         for (int i = 0; i < 2; i++) {
