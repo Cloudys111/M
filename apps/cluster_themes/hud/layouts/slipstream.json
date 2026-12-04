@@ -22,21 +22,7 @@
       ],
       "holeWhen": "mapUp",
       "holeInset": 10,
-      "holeRadius": 70,
-      "mode": 7
-    },
-    {
-      "id": "rain_tube",
-      "type": "rglass",
-      "class": "content",
-      "z": 2,
-      "x": 120,
-      "y": 36,
-      "w": 1530,
-      "h": 184,
-      "rpmMax": 7000,
-      "mode": 2,
-      "conn": 1
+      "holeRadius": 70
     },
     {
       "id": "rpm0",

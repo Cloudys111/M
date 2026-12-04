@@ -1817,8 +1817,6 @@ uniform vec4 u_anim;      // fan angle 0..6.283 rad, time 0..100 s, surge 0..1 (
 uniform vec4 u_aux;       // x: how hard the last upshift was 0..1 (the revs' climb rate), the shake and the jet scale with it; y: the upshift before it, 0..1 over 2 s (below 0: none), z: how hard that one was
 uniform vec4 u_hole;      // map window x, y, w, h, already inset (w 0 = none)
 uniform float u_holeR;    // the hole's corner radius px
-uniform vec2 u_org;       // where this layer sits on the 1920 x 660 content area (the geometry below is in those coordinates)
-uniform float u_mode;     // which part this layer draws: 0 everything, 2 the rev tube + fan + valve (a small see-through layer on top), 7 everything else (the full-size layer underneath)
 
 const float TX = 380.0;   // the rpm tube: left, top, width, height
 const float TY = 96.0;
@@ -1832,8 +1830,8 @@ const float IX = 322.0;   // the mouth of the intake
 const float VX = 474.0;   // the blow-off valve
 
 float cov(float d) { return clamp(0.5 - d, 0.0, 1.0); }
-// c is kept premultiplied while drawing (the small overlay layers start see-through) and made straight alpha at the end
-vec4 over(vec4 top, vec4 under) { return vec4(top.rgb * top.a, top.a) + under * (1.0 - top.a); }
+// the backdrop is always opaque (the map hole is cut at the very end), so blending is a plain mix
+vec4 over(vec4 top, vec4 under) { return vec4(mix(under.rgb, top.rgb, top.a), 1.0); }
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float sdRB(vec2 p, vec2 c, vec2 hs, float r) {
     vec2 q = abs(p - c) - hs + vec2(r);
@@ -1869,15 +1867,9 @@ float blade(vec2 q, float th) {
 }
 
 void main() {
-    vec2 pl = v_uv * u_size;             // this layer's own pixels (the map hole is given in them)
-    vec2 p0 = pl + u_org;                // the same point on the content area
+    vec2 p0 = v_uv * u_size;
     vec2 p = p0;
-    bool mAll = u_mode < 0.5;
-    bool mRest = abs(u_mode - 7.0) < 0.5;
-    bool mBk = mAll || mRest;            // the opaque backdrop, the smoke, the speed bar, the gear ring and the side tubes
-    bool mTb = mAll || abs(u_mode - 2.0) < 0.5;
-    bool mSm = mBk;
-    vec4 c = mBk ? vec4(0.0, 0.0, 0.0, 1.0) : vec4(0.0);
+    vec4 c = vec4(0.0, 0.0, 0.0, 1.0);
     float t = u_anim.y;
     float te = u_anim.w >= 0.0 ? u_anim.w * 2.0 : 99.0;     // seconds since the upshift
     float k = u_aux.x;                                       // how hard it was
@@ -1893,7 +1885,7 @@ void main() {
     }
 
     // the soft blue glow in the middle and two faint diagonal light bands
-    if (mBk) {
+    {
         float rg = length((p - vec2(960.0, 330.0)) / vec2(900.0, 900.0));
         float bf = 1.0 - 0.9 * smoothstep(520.0, 660.0, p0.y);   // the glow and bands fade out toward the bottom of the layer, so they don't end in a line where the strip row starts
         c = over(vec4(0.07, 0.16, 0.43, 0.4 * bf * (1.0 - smoothstep(0.06, 1.0, rg))), c);
@@ -1904,7 +1896,6 @@ void main() {
     float o = clamp(te / 0.06, 0.0, 1.0) * (1.0 - smoothstep(0.45, 0.65, te));   // the valve's opening
     float dip = smoothstep(0.0, 0.42, te) * (1.0 - smoothstep(0.85, 1.55, te));    // the air level drops quickly, then refills
 
-    if (mSm) {
     // the jet: thin streaks of air shot down from under the valve, and a soft puff of smoke that spreads out below
     if (te < 1.7 && p.y > 170.0 && abs(p.x - VX) < 70.0) {
             // the streaks stay within a narrow column, so only those pixels run the loop (it is the costly part)
@@ -1954,8 +1945,6 @@ void main() {
         }
     }
 
-    }
-    if (mTb) {
     // the rev tube
     vec2 po = p;
     p = vec2(p.x, CY + (p.y - CY) / SY);   // tube space
@@ -2084,10 +2073,10 @@ void main() {
         c = over(vec4(0.78, 0.88, 1.0, 0.9 * cov(abs(d1) - 0.9)), c);
         if (o > 0.0) c = over(vec4(0.92, 0.97, 1.0, 0.8 * o * exp(-length(p - vec2(VX, 172.0 + gap * 0.5)) / 12.0)), c);
     }
-    }
+
     // the speed bar under the speed, filling along BMW's scale; while the map shows it moves down to the bottom
     float by = open ? 598.0 : 475.0;
-    if (mBk && abs(p.y - by) < 24.0) {
+    if (abs(p.y - by) < 24.0) {
         float bdb = sdRB(p, vec2(960.0, by), vec2(480.0, 6.0), 5.0);
         c = over(vec4(0.05, 0.09, 0.2, 0.9 * cov(bdb)), c);
         float xe2 = 480.0 + 960.0 * u_speed;
@@ -2101,7 +2090,7 @@ void main() {
     }
 
     // the ring round the gear: fills with the revs (270 degrees, clockwise from the bottom left)
-    if (mBk) {
+    {
         vec2 d = p - vec2(220.0, 340.0);
         float r = length(d);
         if (abs(r - 86.0) < 6.0) {
@@ -2118,13 +2107,13 @@ void main() {
     }
 
     // fuel and oil: two glass tubes on the right, water filling from the bottom
-    if (mBk) for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 2; i++) {
         float cx = i == 0 ? 1650.0 : 1760.0;
         float val = i == 0 ? u_oil : u_fuel;
         float tb = abs(p.x - cx) < 30.0 ? sdRB(p, vec2(cx, 360.0), vec2(20.0, 160.0), 20.0) : 9.0;
         if (tb < 2.0) {
             c = over(vec4(0.04, 0.07, 0.16, 0.9 * cov(tb)), c);
-            float ye = 520.0 - 320.0 * val;
+            float ye = 520.0 - 320.0 * val + (i == 0 ? 1.6 * sin(p.x * 0.18 + t * 2.0) : 0.0);
             if (p.y > ye && tb < 0.0 && val > 0.005) {
                 vec3 col = i == 1 ? mix(vec3(0.5, 0.78, 1.0), vec3(0.16, 0.4, 1.0), (p.y - 200.0) / 320.0) : mix(vec3(1.0, 0.62, 0.15), vec3(1.0, 0.45, 0.1), (p.y - 200.0) / 320.0);
                 c = over(vec4(col, 0.95 * cov(tb + 1.0)), c);
@@ -2137,11 +2126,11 @@ void main() {
     // the map window: a rounded hole cut out of everything, fading in out of black like BMW's own map view
     if (u_hole.z > 0.0) {
         vec2 hs = u_hole.zw * 0.5;
-        vec2 q = abs(pl - (u_hole.xy + hs)) - (hs - vec2(u_holeR));
+        vec2 q = abs(p0 - (u_hole.xy + hs)) - (hs - vec2(u_holeR));
         float hd = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - u_holeR;
-        c *= smoothstep(-48.0, 0.0, hd);
+        c.a *= smoothstep(-48.0, 0.0, hd);
     }
-    gl_FragColor = vec4(c.rgb / max(c.a, 0.0001), c.a);
+    gl_FragColor = c;
 }
 `;
 
