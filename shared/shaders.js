@@ -2153,6 +2153,7 @@ const vec3 WHITE = vec3(0.92, 0.97, 1.0);
 const vec3 RED = vec3(0.92, 0.1, 0.16);
 const float W = 108.0;
 const float SC = 774.5;
+const float APS = 0.91;      // the whole design is drawn this much smaller, about the bottom middle, to clear the hood over the top corners
 
 float cov(float d) { return clamp(0.5 - d, 0.0, 1.0); }
 float segD(vec2 p, vec2 a, vec2 b) {
@@ -2169,8 +2170,10 @@ float bxd(vec2 p, vec2 a, vec2 b, float w, float hl) {
 }
 void main() {
     vec2 p = v_uv * u_size;
+    p = vec2(960.0, 626.4) + (p - vec2(960.0, 626.4)) / APS;
     bool R = p.x > u_size.x * 0.5;
     vec2 q = R ? vec2(u_size.x - p.x, p.y) : p;
+    q.x = max(q.x, 0.0);
     vec3 c = vec3(0.0);
     float best = 1e6, s = 0.0, sd = 1e5, acc = 0.0, pos = -1e5, vc = 0.0;
     if (q.x < 500.0 && q.y > 30.0 && q.y < 640.0) {
@@ -2300,6 +2303,11 @@ void main() {
             + exp(-pow((q.x - xt) / 80.0, 2.0)) * smoothstep(235.0, 300.0, q.x) * step(0.503, u_sh.x) * (0.9 * exp(-dt / 4.0) + 0.45 * exp(-dt / 22.0)));
     }
     if (u_hole.z <= 0.0) c += vec3(0.0, 0.14, 0.4) * 0.6 * exp(-length((p - vec2(960.0, 318.0)) / vec2(240.0, 150.0)));
+    if (u_sh.x >= 0.0) {
+        // a flash over the whole screen as the shift lands: sharp, then gone in about a third of a second, brighter toward the edges
+        float fl = exp(-u_sh.x * 11.0) * (0.3 + 0.7 * u_sh.y) * (1.0 - smoothstep(0.0, 0.5, u_sh.x));
+        c += mix(vec3(0.35, 0.6, 1.0), vec3(0.8, 0.9, 1.0), exp(-u_sh.x * 20.0)) * fl * (0.4 + 0.35 * abs(v_uv.x - 0.5) * 2.0);
+    }
     float alpha = 1.0;
     if (u_hole.z > 0.0) {
         vec2 hs = u_hole.zw * 0.5;
