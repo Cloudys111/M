@@ -2316,6 +2316,35 @@ class HudApp {
             x.prog = pr ? [pr[0] - w.x, pr[1] - w.y, pr[2]] : [0, 0, 0];
             c.uniform(ref, 'u_hole', this._hole(w));
             c.uniform(ref, 'u_holeC', [isNum(w.holeCut) ? w.holeCut : 40]);
+        } else if (w.type === 'aview') {
+            // Alpina (v8): the line, the navy field and the panel (target px, left frame) as flat vec2 lists, padded to 8
+            const pad = (a) => { const o = []; for (let i = 0; i < 8; i++) { const g = a[Math.min(i, a.length - 1)] || [0, 0]; o.push(g[0] - w.x, g[1] - w.y); } return o; };
+            c.uniform(ref, 'u_size', [w.w, w.h]);
+            c.uniform(ref, 'u_path', pad(w.path), { type: 'vec2' });
+            c.uniform(ref, 'u_navy', pad(w.navy), { type: 'vec2' });
+            c.uniform(ref, 'u_pan', pad(w.panelIn), { type: 'vec2' });
+            c.uniform(ref, 'u_hole', this._hole(w));
+            const P = w.path.map((g) => [g[0] - w.x, g[1] - w.y]), cum = [0];
+            for (let i = 0; i < P.length - 1; i++) cum.push(cum[i] + Math.hypot(P[i + 1][0] - P[i][0], P[i + 1][1] - P[i][1]));
+            const ys = w.labelsL.map((g) => g[1] - w.y);   // the numbers' heights: values sit between them, level
+            const lerp = (v, xs, ya) => {
+                if (!(v > xs[0])) return ya[0];
+                for (let i = 0; i < xs.length - 1; i++) if (v <= xs[i + 1]) return ya[i] + (ya[i + 1] - ya[i]) * (v - xs[i]) / (xs[i + 1] - xs[i]);
+                return ya[ya.length - 1];
+            };
+            const arcY = (y) => {
+                for (let i = 0; i < P.length - 1; i++) if ((P[i][1] - y) * (P[i + 1][1] - y) <= 0 && P[i][1] !== P[i + 1][1]) return cum[i] + (y - P[i][1]) / (P[i + 1][1] - P[i][1]) * (cum[i + 1] - cum[i]);
+                return y > P[0][1] ? 0 : cum[cum.length - 1];
+            };
+            const at = (s) => {
+                s = Math.max(0, Math.min(cum[cum.length - 1], s));
+                for (let i = 0; i < P.length - 1; i++) if (s <= cum[i + 1] + 1e-6) { const t = (s - cum[i]) / (cum[i + 1] - cum[i]); return [P[i][0] + (P[i + 1][0] - P[i][0]) * t, P[i][1] + (P[i + 1][1] - P[i][1]) * t]; }
+                return P[P.length - 1];
+            };
+            const rv = [0, 1, 2, 3, 4, 5, 6, 7];
+            x.av = { lerp, arcY, at, ys, rv, red: arcY(lerp((isNum(w.redRpm) ? w.redRpm : 6500) / 1000, rv, ys)) };
+            c.uniform(ref, 'u_mk', [ys[0], ys[0] - ys[1], 3, 4]);
+            c.uniform(ref, 'u_sh', [-1, 0, 0, 0]);
         } else if (w.type === 'mdash') {
             const ty = w.tyres || [0, 0, 0], L = w.gaugeL || {}, R = w.gaugeR || {}, b = w.blade || {};
             const bars = Array.isArray(w.segbars) ? w.segbars.slice(0, 4) : [];
@@ -2848,13 +2877,13 @@ class HudApp {
             if (w.peak) x.c.uniform(x.ref, 'u_peak', [pk > q ? pk : -1]);
         } else if (w.type === 'sdash') {
             const us = this.setting('units') === 'us';
-            const sp = this._raw('speed'), rpm = this._raw('rpm'), fuel = this._raw('fuel'), oil = this._raw('oil');
+            const sp = this._raw('speed'), rpm = this._raw('rpm'), fuel = this._raw('fuel'), oil = this._raw('oil'), boost = this._raw('boost');
             const q = (v) => Math.round(Math.min(1, Math.max(0, v)) * 500) / 500;
             const vals = [
                 q(isNum(sp) ? scaleFrac(us ? sp * 0.621371 : sp, SPEED_SCALE[us ? 'us' : 'metric']) : 0),
                 q(isNum(rpm) ? rpm / (w.rpmMax || 8000) : 0),
                 q(isNum(fuel) ? fuel : 0),
-                q(isNum(oil) ? (oil - 50) / 100 : 0),
+                q(isNum(boost) ? boost / 1.4 : 0),
             ];
             // the road's dashes: one dash and gap per ROAD_DASH_M metres driven, 1/64 steps (so standing still writes nothing)
             if (w.road) {
@@ -2983,6 +3012,39 @@ class HudApp {
             x.c.uniform(x.ref, 'u_bar', bu, { type: 'vec4' });
             x.c.uniform(x.ref, 'u_vinyl', x.vinyl.concat([on]));
             x.c.uniform(x.ref, 'u_prog', x.prog.concat([pv]));
+        } else if (w.type === 'aview') {
+            const A = x.av, us = this.setting('units') === 'us';
+            const sp = this._raw('speed'), rpm = this._raw('rpm');
+            const kv = isNum(sp) ? Math.round(us ? sp * 0.621371 : sp) : 0, rv = isNum(rpm) ? Math.round(rpm / 25) * 25 : 0;
+            // the whole screen shakes for one second on each upshift, much harder the higher the revs were when you shifted (hardly at all low down); SHAKE_PX is the hardest it gets
+            {
+                const SHAKE_PX = 12, dg = this.car.data();
+                const gNow = dg && isNum(dg.gear) && dg.gear > 0 && ['R', 'P', 'N'].indexOf(dg.stage) < 0 ? dg.gear : null;
+                const ds = x.shT ? Math.min(0.25, (now - x.shT) / 1000) : 0;
+                x.shT = now;
+                // the revs' recent peak (it falls 4000 rpm/s), because by the time the gear changes the revs are already dropping
+                x.rpmPk = Math.max(isNum(rpm) ? rpm : 0, (x.rpmPk || 0) - 4000 * ds);
+                if (gNow !== null && isNum(x.gPrev) && gNow > x.gPrev && now - (x.shAt || 0) > 250) { x.shAt = now; x.shK = Math.min(1, Math.max(0, (x.rpmPk - 3000) / 4000)); }
+                x.gPrev = gNow;
+                const te = x.shAt ? (now - x.shAt) / 1000 : 99, kk = x.shK || 0;
+                const am = te < 1 ? Math.pow(1 - te, 1.5) * SHAKE_PX * Math.pow(kk, 1.6) : 0;   // one second, dying away; hardly anything for a low-rev shift
+                const ut = te < 1 ? Math.round(te * 50) / 50 : -1;
+                if (ut !== x.shU) { x.shU = ut; x.c.uniform(x.ref, 'u_sh', [ut, kk, 0, 0]); }
+                const ox = am > 0.4 ? Math.round((Math.random() * 2 - 1) * am) : 0, oy = am > 0.4 ? Math.round((Math.random() * 2 - 1) * am * 0.8) : 0;
+                if (ox !== (x.shx || 0) || oy !== (x.shy || 0)) {
+                    x.shx = ox; x.shy = oy;
+                    const of = this._offset();
+                    this.placed.forEach((l) => l.c.set(l.ref, { x: l.x + of.x + ox, y: l.y + of.y + oy }));
+                }
+            }
+            const key = kv + '|' + rv + '|' + (us ? 1 : 0);
+            if (!force && key === x.last) return;
+            x.last = key;
+            const steps = w.speedSteps[us ? 'us' : 'metric'];
+            const sl = A.arcY(A.lerp(kv, steps, A.ys)), sr = A.arcY(A.lerp(rv / 1000, A.rv, A.ys));
+            const pl = A.at(sl), pr = A.at(sr), mk = w.marks || {};
+            x.c.uniform(x.ref, 'u_np', [pl[0], pl[1], pr[0], pr[1]]);
+            x.c.uniform(x.ref, 'u_mk', [A.ys[0], A.ys[0] - A.ys[1], (us ? mk.us : mk.metric) || 3, mk.rpm || 4]);
         } else if (w.type === 'mview') {
             const us = this.setting('units') === 'us';
             const sp = this._raw('speed'), rpm = this._raw('rpm'), fuel = this._raw('fuel'), oil = this._raw('oil');

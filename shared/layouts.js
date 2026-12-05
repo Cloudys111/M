@@ -32,6 +32,7 @@ const TYPES = {
     rglass: [],
     mview: ['path', 'scale', 'dial', 'dialAng', 'line'],
     vdash: ['tach', 'segs'],
+    aview: ['path', 'navy', 'panelIn', 'labelsL', 'labelsR', 'speedSteps'],
     mtach: ['side', 'y0', 'y8', 'ym', 'xm', 'kTop', 'kBot', 'wBot', 'wTop'],
     icon: ['icon'],
     art: ['rgba'],

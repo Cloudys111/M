@@ -779,13 +779,7 @@ const vec3 RED_LIT = vec3(0.93, 0.1, 0.15);
 const vec3 RED_IN = vec3(0.86, 0.08, 0.13);
 
 float cov(float d) { return clamp(0.5 - d, 0.0, 1.0); }
-vec4 over(vec4 top, vec4 under) {
-    float a = top.a + under.a * (1.0 - top.a);
-    if (a <= 0.0) return vec4(0.0);
-    return vec4((top.rgb * top.a + under.rgb * under.a * (1.0 - top.a)) / a, a);
-}
 float segD(vec2 p, vec2 a, vec2 b) { vec2 pa = p - a, ba = b - a; float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0); return length(pa - ba * h); }
-float hash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float segH(vec2 p, vec2 a, vec2 b) { vec2 ba = b - a; return clamp(dot(p - a, ba) / dot(ba, ba), 0.0, 1.0); }
 
 float outerX(float y) {
@@ -804,21 +798,11 @@ float dIn(vec2 q) { return (q.x - outerX(q.y)) / sqrt(1.0 + outerSlope(q.y) * ou
 // offset (and dIn above, whose x-offset swells with the slope) folds into a pinch at the bend. These offsets keep
 // the outer line's own curve instead: the sideways shift is the arm's value far from the bend (so the arms look as
 // before) and eases to the average of the two arms at the bend, which is a plain sideways copy of the outer curve.
-float hyS(float y) {
-    float dy = y - u_geo.y;
-    float kk = mix(u_k.x, u_k.y, 0.5 + 0.5 * dy / sqrt(dy * dy + u_k.z * u_k.z));
-    return 1.2 + 0.0 * kk;      // constant: the inner edge is a plain sideways copy of the outer edge, so a level line crosses a ribbon of even width
-}
-float dS(vec2 q) { return (q.x - outerX(q.y)) / hyS(q.y); }
-// the band's slope dx/dy (signed, smoothed like hyS): used to square the value marker to the band instead of leaving it level
-float sS(float y) {
-    float dy = y - u_geo.y, r = sqrt(dy * dy + u_k.z * u_k.z);
-    return mix(u_k.x, u_k.y, 0.5 + 0.5 * dy / r) * dy / r;
-}
-
+float dS(vec2 q) { return (q.x - outerX(q.y)) / 1.2; }
 // one bracket in the left frame (q mirrored for the right one)
 vec4 bracket(vec2 q, float val, float redFrom, float orange, float ticks, vec3 line, vec3 band, vec3 lit, vec3 inner, float spark, vec4 c) {
     float d = dIn(q);
+    float rz = step(redFrom, val);                              // in the redline zone: the bracket glows hard
     float ds = dS(q);
     float qy = q.y;                                           // the fill level and the white marker stay level
     float yTopI = u_geo.x + 1.0;                              // where the inner line meets the top line
@@ -831,42 +815,57 @@ vec4 bracket(vec2 q, float val, float redFrom, float orange, float ticks, vec3 l
         float yv = u_scale.x - val * (u_scale.x - u_scale.y);
         // lit from the bottom up to the value, the dark band colour above it
         float fill = val > 0.002 ? cov(yv - qy) : 0.0;
-        vec3 litc = mix(lit, mix(lit, vec3(1.0), 0.2), clamp((ds - 5.0) / max(u_inner - 5.0, 1.0 + u_w * 0.0), 0.0, 1.0)) * mix(0.9, 1.0, clamp(t / max(val, 0.01), 0.0, 1.0));
-        c = over(vec4(mix(band, litc, fill), inB), c);
-        if (val > 0.002) c = over(vec4(mix(vec3(1.0), vec3(1.0, 0.82, 0.35), spark * 0.7), 1.0 * inB * cov(abs(qy - yv) - 2.0)), c);
-        if (val > 0.002 && spark > 0.001) {
-            // golden crackle along the white line: cells re-rolled ~30 times a second, fewer and dimmer as spark falls
-            float ph = floor((1.0 - spark) * 30.0);
-            float cx = floor(q.x / 5.0);
-            float h1 = hash2(vec2(cx, ph));
-            float h2 = hash2(vec2(cx + 17.0, ph + 3.0));
-            float on = step(h1, 0.25 + 0.6 * spark);
-            vec2 cc = vec2((cx + 0.5) * 5.0, yv + (h2 - 0.5) * 22.0 * (2.2 - spark));
-            float glow = cov(abs(qy - yv) - (1.5 + 3.5 * h2));
-            float dotp = cov(length(vec2(q.x, qy) - cc) - (1.0 + 2.0 * h1));
-            float g = max(glow * 0.8, dotp) * on * spark * spark * inB;
-            c = over(vec4(mix(vec3(1.0, 0.7, 0.18), vec3(1.0, 0.95, 0.65), h2), g), c);
+        float aa = clamp((ds - 5.0) / max(u_inner - 5.0, 1.0), 0.0, 1.0);     // 0 at the band's outer edge, 1 at its inner edge
+        float vg = clamp((qy - u_geo.x) / (u_geo.z - u_geo.x), 0.0, 1.0);    // 0 at the top, 1 at the bottom
+        // lit: a deep saturated colour at the outer edge up to a bright one at the inner edge, brightest at the value, with a glow on the inner edge
+        vec3 litc = mix(band * 2.0 * mix(0.8, 1.0, vg), mix(lit, vec3(1.0), 0.1), aa * aa * (3.0 - 2.0 * aa)) * (0.78 + 0.22 * exp(-(qy - yv) / 240.0));
+        litc += lit * 0.4 * exp((yv - qy) / 36.0) + lit * 0.3 * exp((ds - u_inner) / 4.0);
+        // unlit: darker towards the top and the outer edge, a soft glow along the inner edge
+        vec3 dk = band * (0.5 + 0.8 * aa) * mix(0.65, 1.15, vg) + band * 1.2 * exp((ds - u_inner) / 8.0);
+        vec3 hot = mix(vec3(1.0), vec3(1.0, 0.9, 0.78), step(redFrom, 1.5));
+        litc = mix(litc, hot, 0.75 * spark * spark * spark);
+        c.rgb = mix(c.rgb, mix(dk, litc, fill), inB);
+        c.rgb += lit * 0.08 * cov(abs(ds - 0.3 * u_inner) - 2.5) * inB;   // a soft glossy streak down the band
+        if (val > 0.002) c.rgb = mix(c.rgb, mix(vec3(1.0), vec3(1.0, 0.82, 0.35), spark * 0.7 * step(redFrom, 1.5)), 1.0 * inB * cov(abs(qy - yv) - 2.0 - 2.0 * spark));
+        if (spark > 0.001) {
+            // an upshift: a white-hot wave runs up the whole band and fades behind it
+            float ph = 1.0 - spark;
+            float ys = u_scale.y + min(ph * 1.7, 1.0) * (u_scale.x - u_scale.y);
+            float wv = exp(-pow((qy - ys) / 46.0, 2.0)) * spark * inB;
+            c.rgb = mix(c.rgb, mix(lit, hot, 0.9), wv);
+            // gold sparks thrown off the white line: cells re-rolled 30 times a second, flying up as they fade
+            float cx = floor(q.x / 5.0), p2 = floor(ph * 30.0);
+            float h1 = fract(sin(dot(vec2(cx, p2), vec2(127.1, 311.7))) * 43758.5453);
+            float h2 = fract(sin(dot(vec2(cx + 17.0, p2 + 3.0), vec2(127.1, 311.7))) * 43758.5453);
+            vec2 cc = vec2((cx + 0.5) * 5.0, yv + (10.0 + 70.0 * h2) * ph);
+            float g = max(0.9 * cov(abs(qy - yv) - 1.5 - 3.5 * h2), cov(length(vec2(q.x, qy) - cc) - 1.2 - 2.6 * h1)) * step(h1, 0.4 + 0.5 * spark) * spark * inB * step(redFrom, 1.5);
+            c.rgb = mix(c.rgb, mix(vec3(1.0, 0.68, 0.16), vec3(1.0, 0.95, 0.62), h2), g);
         }
         // marks at every label, on the band's outer half
         float kk = floor(t * ticks + 0.5);
         float yk = u_scale.x - kk / ticks * (u_scale.x - u_scale.y);
-        if (kk >= 0.0 && kk <= ticks && ds > 6.0 && ds < 25.0) c = over(vec4(line, 0.95 * cov(abs(q.y - yk) - 2.6)), c);
+        if (kk >= 0.0 && kk <= ticks && ds > 6.0 && ds < 25.0) c.rgb = mix(c.rgb, line, 0.95 * cov(abs(q.y - yk) - 2.6));
+        float k2 = floor(t * ticks * 2.0 + 0.5);
+        if (k2 >= 0.0 && mod(k2, 2.0) > 0.5 && ds > 6.0 && ds < 13.0) c.rgb += line * 0.45 * cov(abs(q.y - u_scale.x + k2 / (ticks * 2.0) * (u_scale.x - u_scale.y)) - 1.2);
         // redline: yellow dashes, then a solid red line, on the outer edge of the band
         if (redFrom < 1.5 && ds > 8.0 && ds < 13.0) {
-            if (t >= redFrom && t <= 1.02) c = over(vec4(1.0, 0.2, 0.2, 1.0), c);
-            else if (t >= orange && t < redFrom && mod(q.y, 16.0) < 7.0) c = over(vec4(1.0, 0.85, 0.1, 1.0), c);
+            if (t >= redFrom && t <= 1.02) c.rgb = mix(c.rgb, vec3(1.0, 0.2, 0.2), 1.0);
+            else if (t >= orange && t < redFrom && mod(q.y, 16.0) < 7.0) c.rgb = mix(c.rgb, vec3(1.0, 0.85, 0.1), 1.0);
         }
     }
     // the outer line, its top run and its bottom run
     float o = cov(abs(d - 1.0) - 1.8) * clamp(q.y - u_geo.x + 1.0, 0.0, 1.0) * clamp(u_geo.z + 1.0 - q.y, 0.0, 1.0);
     vec2 tl = vec2(outerX(u_geo.x), u_geo.x), bl = vec2(outerX(u_geo.z), u_geo.z);
     o = max(o, cov(segD(q, tl, vec2(u_topEnd, u_geo.x)) - 1.8));
-    o = max(o, cov(segD(q, bl, bl + vec2(u_inner * hyS(u_geo.z) + 14.0, 0.0)) - 1.8));
-    c = over(vec4(line, 0.12 * exp(-abs(d) / 1.8) * (inY ? 1.0 : 0.0) * step(d, 0.0)), c);
-    c = over(vec4(line, o), c);
+    o = max(o, cov(segD(q, bl, bl + vec2(u_inner * 1.2 + 14.0, 0.0)) - 1.8));
+    c.rgb = mix(c.rgb, line, (0.2 + 0.5 * spark + 0.3 * rz) * exp(-abs(d) / (7.0 + 8.0 * spark + 18.0 * rz)) * clamp((q.y - u_geo.x) / 14.0, 0.0, 1.0) * clamp((u_geo.z - q.y) / 14.0, 0.0, 1.0) * step(d, 0.0));
+    c.rgb = mix(c.rgb, mix(line, vec3(1.0), 0.8 * spark * spark), o);
     // the inner line: down the bracket from its top run to the bottom
     float il = (q.y > yTopI && q.y < u_geo.z - 1.0) ? cov(abs(ds - u_inner) - 1.6) : 0.0;
-    c = over(vec4(inner, 0.95 * il), c);
+    c.rgb = mix(c.rgb, inner, 0.95 * il + 0.16 * exp(-abs(ds - u_inner) / 6.0) * step(yTopI, q.y) * step(q.y, u_geo.z - 1.0));
+    float dc = length(q - vec2(u_topEnd, u_geo.x));
+    c.rgb += cov(dc - 3.5) + line * 0.4 * exp(-dc / 14.0);
+    c.rgb += line * 0.5 * cov(segD(q, tl + vec2(40.0, -8.0), vec2(u_topEnd - 90.0, u_geo.x - 8.0)) - 0.9);
     return c;
 }
 
@@ -878,13 +877,13 @@ vec4 bar(vec2 p, vec4 s, float val, float zones, vec4 c) {
     float side = dot(p - b, nrm);
     float along = segD(p, a, b);
     if (along > 26.0) return c;
-    float body = cov(abs(side) - 7.0) * cov(segD(p, a, b) - 7.5);
+    float body = cov(abs(side) - 7.0) * cov(along - 7.5);
     vec3 col = vec3(0.92, 0.94, 0.97);
     if (zones > 0.5 && h > 0.88) col = vec3(1.0, 0.2, 0.22);
     if (zones > 0.5 && h < 0.1) col = vec3(0.25, 0.5, 1.0);
-    c = over(vec4(0.36, 0.38, 0.44, 0.9 * body), c);
-    c = over(vec4(col, body * step(h, val) * step(0.001, val)), c);
-    c = over(vec4(0.5, 0.52, 0.58, 0.8 * cov(abs(side + 12.0) - 1.0) * cov(segD(p, a, b) - 13.0)), c);
+    c.rgb = mix(c.rgb, vec3(0.36, 0.38, 0.44), 0.9 * body);
+    c.rgb = mix(c.rgb, col, body * step(h, val) * step(0.001, val));
+    c.rgb = mix(c.rgb, vec3(0.5, 0.52, 0.58), 0.8 * cov(abs(side + 12.0) - 1.0) * cov(along - 13.0));
     return c;
 }
 
@@ -892,13 +891,13 @@ void main() {
     vec2 p0 = v_uv * u_size;
     vec2 p = p0;
     // a slight shake as the gear changes: u_spark is 1 at the shift, so the first quarter second jitters and dies away
-    float shk = max(0.0, (u_spark - 0.7) * 3.4) * 4.5;
+    float shk = max(0.0, (u_spark - 0.6) * 2.5) * 12.0;
     if (shk > 0.0) p += vec2(sin(u_spark * 1130.0), cos(u_spark * 971.0)) * shk;
     vec2 pm = vec2(u_size.x - p.x, p.y);
     vec4 c = vec4(0.0, 0.0, 0.0, 1.0);
 
-    c = bracket(p, u_speed, 2.0, 2.0, u_ticks.x, BLUE_LINE, BLUE_BAND, BLUE_LIT, BLUE_IN, 0.0, c);
-    c = bracket(pm, u_rpm, u_redFrom, u_orange, u_ticks.y, RED_LINE, RED_BAND, RED_LIT, RED_IN, u_spark, c);
+    if (p.x < u_topEnd + 40.0) c = bracket(p, u_speed, 2.0, 2.0, u_ticks.x, BLUE_LINE, BLUE_BAND, BLUE_LIT, BLUE_IN, u_spark * 0.6, c);
+    if (pm.x < u_topEnd + 40.0) c = bracket(pm, u_rpm, u_redFrom, u_orange, u_ticks.y, RED_LINE, RED_BAND, RED_LIT, RED_IN, u_spark, c);
     // the map window: a rounded hole cut out of the backdrop and brackets, so the map shows clean; the fuel and
     // oil bars come off while it is open (they ran across the map, car photos Nov 7 2026), the bottom strip stays
     if (u_hole.z > 0.0) {
@@ -909,24 +908,30 @@ void main() {
     } else {
         // the road while no map shows: a soft blue surface, solid outer lines and dashed lane lines in perspective
         // from the horizon to the bottom line; the dashes run towards the driver with the speed (u_road.z)
-        if (u_road.w > 0.5 && p.y > u_road.x + 1.0 && p.y < u_geo.z - 3.0) {
+        if (u_road.w > 0.5 && p.y > u_road.x + 35.0 && p.y < u_geo.z - 3.0) {
             float dy = p.y - u_road.x;
             float xw = (p.x - u_size.x * 0.5) * u_road.y / dy;          // across, lanes 1 wide
             float px = dy / u_road.y;                                   // screen px per lane
-            float fade = smoothstep(0.0, 70.0, dy) * (1.0 - smoothstep(-30.0, 0.0, p.y - u_geo.z + 3.0) * 0.5);
-            c = over(vec4(0.16, 0.36, 0.95, 0.5 * fade * cov((abs(xw) - 1.75) * px) * mix(0.55, 1.0, dy / (u_geo.z - u_road.x))), c);
+            float fade = smoothstep(35.0, 110.0, dy) * (1.0 - smoothstep(-30.0, 0.0, p.y - u_geo.z + 3.0) * 0.5);
+            c.rgb = mix(c.rgb, vec3(0.16, 0.36, 0.95), 0.5 * fade * cov((abs(xw) - 1.75) * px) * mix(0.55, 1.0, dy / (u_geo.z - u_road.x)));
             float hw = 1.2 + dy * 0.012;                                // line half width px, wider nearer
             float edge = cov(abs(abs(xw) - 1.5) * px - hw);
             float dash = step(fract(u_road.y * 120.0 / dy + u_road.z), 0.5);
             float lane = cov(abs(abs(xw) - 0.5) * px - hw) * dash;
-            c = over(vec4(0.85, 0.93, 1.0, fade * max(edge, lane)), c);
+            c.rgb = mix(c.rgb, vec3(0.85, 0.93, 1.0), fade * max(edge, lane));
         }
+        c.rgb += vec3(0.07, 0.12, 0.22) * exp(-length((p - vec2(u_size.x * 0.5, u_road.x + 28.0)) / vec2(190.0, 30.0)));
         c = bar(p, u_fuelSeg, u_fuel, 0.0, c);
         c = bar(p, u_oilSeg, u_oil, 1.0, c);
     }
+    if (u_spark > 0.001) {
+        vec2 dv = (p - vec2(u_size.x * 0.5, 330.0)) * vec2(0.62, 1.0);
+        float rr = length(dv);
+        c.rgb = mix(c.rgb, vec3(1.0, 0.2, 0.2), 0.28 * u_spark * u_spark * u_spark * (1.0 - smoothstep(0.0, 760.0, rr)));
+    }
     // the bottom line between the brackets
     if (abs(p.y - u_geo.z) < 3.0 && abs(p.x - u_size.x * 0.5) < u_size.x * 0.5 - outerX(u_geo.z))
-        c = over(vec4(mix(BLUE_LINE, RED_LINE, step(u_size.x * 0.5, p.x)), cov(abs(p.y - u_geo.z) - 1.8)), c);
+        c.rgb = mix(c.rgb, mix(BLUE_LINE, RED_LINE, step(u_size.x * 0.5, p.x)), cov(abs(p.y - u_geo.z) - 1.8));
 
     // bottom strip: slanted ends, blue left of the middle, red right, thin dividers
     float sy = p.y - u_strip.y;
@@ -936,11 +941,12 @@ void main() {
         float inside = cov(dx - xe) * cov(-sy) * cov(sy - u_strip.z);
         float f = dx / xe;
         vec3 sc = p.x < u_size.x * 0.5 ? mix(vec3(0.1, 0.28, 0.78), vec3(0.22, 0.48, 0.98), f) : mix(vec3(0.45, 0.06, 0.12), vec3(0.92, 0.12, 0.18), f);
-        c = over(vec4(sc, 1.0 * inside), c);
+        sc += 0.5 * u_spark * u_spark;
+        c.rgb = mix(c.rgb, sc, 1.0 * inside);
         float div = cov(abs(mod(p.x - (u_strip.z - sy) * 0.45, 150.0) - 75.0) - 73.8);
         div = max(div, step(985.0, p.x) * step(p.x, 1215.0));      // keep the coolant readout clear of the slanted dividers
-        c = over(vec4(0.02, 0.03, 0.08, 0.5 * inside * div), c);
-        c = over(vec4(1.0, 1.0, 1.0, 0.25 * inside * cov(abs(sy) - 1.0)), c);
+        c.rgb = mix(c.rgb, vec3(0.02, 0.03, 0.08), 0.5 * inside * div);
+        c.rgb = mix(c.rgb, vec3(1.0, 1.0, 1.0), 0.25 * inside * cov(abs(sy) - 1.0));
     }
     gl_FragColor = c;
 }
@@ -1905,19 +1911,19 @@ void main() {
     for (int j = 0; j < 2; j++) {
         float tj = j == 0 ? te : tp;
         float kj = j == 0 ? k : kp;
-        if (tj < 1.7 && p.y > 171.0 && abs(p.x - VX) < 300.0) {
+        if (tj < 1.5 && p.y > 171.0 && abs(p.x - VX) < 260.0) {
             // the smoke: soft billowing clouds blown down from the valve, each spreading as it slows. The harder the upshift (the higher the revs), the more clouds, the bigger and thicker they are
             vec3 sc = airCol();           // the smoke takes the colour of the air in the tube at that rev, paler
             float kb = 0.1 + 0.9 * pow(kj, 1.2);                               // a gentle puff at low revs, full at high revs
             float fade = smoothstep(0.0, 0.08, tj) * (1.0 - smoothstep(0.55, 1.6, tj)) * (0.2 + 0.8 * kb);
-            float nP = 1.6 + 1.4 * kb;
-            for (int i = 0; i < 3; i++) {
+            float nP = 1.5 + 0.5 * kb;
+            for (int i = 0; i < 2; i++) {
                 float fi = float(i);
                 float ti = tj - 0.045 * fi;                                  // the clouds leave one after another
                 if (fi < nP && ti > 0.0) {
                     float hs = hash(vec2(fi, 17.0));
                     float sp = 1.0 - 0.1 * fi;
-                    float rb = (16.0 + 10.0 * kb + 105.0 * ti * (0.65 + 0.35 * sp)) * (0.5 + 0.7 * kb);
+                    float rb = (16.0 + 10.0 * kb + 105.0 * ti * (0.65 + 0.35 * sp)) * (0.56 + 0.78 * kb);
                     vec2 bc = vec2(VX + ((fi - 1.0) * 34.0 + (hs - 0.5) * 20.0) * ti * (0.4 + kb), 180.0 + 0.55 * rb + 370.0 * sp * (0.4 + 0.7 * kb) * pow(smoothstep(0.0, 1.2, ti), 0.85));
                     vec2 dq = (p - bc) / vec2(rb * (0.4 + 0.6 * smoothstep(182.0, 330.0, p.y)), rb * 1.25);
                     float d2 = dot(dq, dq);
@@ -1936,19 +1942,7 @@ void main() {
         }
     }
     // a quick white burst right under the valve as it opens, stronger with the revs
-    if (te < 0.35 && p.y > 171.0 && p.y < 296.0) c = over(vec4(0.95, 0.98, 1.0, min(1.0, 0.25 + 0.6 * k) * exp(-te * 12.0) * exp(-length((p - vec2(VX, 190.0)) / vec2(1.0, 1.6)) / 38.0)), c);
-    // two rings of air spreading out under the valve
-    if (te < 0.8 && p.y > 176.0 && p.y < 266.0 && abs(p.x - VX) < 175.0) {
-        for (int i = 0; i < 2; i++) {
-            float kk = (te - 0.12 * float(i)) / 0.5;
-            if (kk > 0.0 && kk < 1.0) {
-                vec2 rr = vec2(18.0 + kk * 130.0, 5.0 + kk * 26.0) * (0.45 + 0.55 * k);
-                float d = ed(p - vec2(VX, 184.0 + kk * 40.0), rr);
-                c = over(vec4(0.84, 0.93, 1.0, (0.3 + 0.5 * k) * (1.0 - kk) * cov(abs(d) - (0.3 + 1.2 * (1.0 - kk)))), c);
-            }
-        }
-    }
-
+    if (te < 0.35 && p.y > 171.0 && p.y < 296.0) c = over(vec4(0.95, 0.98, 1.0, min(1.0, 0.25 + 0.6 * k) * exp(-te * 12.0) * exp(-length((p - vec2(VX, 190.0)) / vec2(1.0, 1.6)) / 38.0) * (1.0 - smoothstep(215.0, 285.0, p.y))), c);
     // the rev tube
     vec2 po = p;
     p = vec2(p.x, CY + (p.y - CY) / SY);   // tube space
@@ -1983,7 +1977,7 @@ void main() {
             // pressure waves: thin curved ripples let go from the front of the air as the valve vents, traveling back toward the intake and fading
             if (te < 1.2) {
                 float sw = smoothstep(0.0, 0.06, te) * (1.0 - smoothstep(0.5, 1.2, te));
-                for (int i = 0; i < 3; i++) {
+                for (int i = 0; i < 2; i++) {
                     float fi = float(i);
                     float tw = max(0.0, te - 0.07 * fi);
                     float xw = xe - 14.0 - tw * 300.0;
@@ -2020,7 +2014,7 @@ void main() {
             if (length(vec2(fq.x / 12.0, fq.y / 25.5)) < 1.0) {
                 // each blade is drawn at three recent angles and blended, so a frame that comes late (the cluster draws unevenly) leaves a motion trail instead of a jump
                 float ft = 0.0, fo = 0.0;
-                for (int i = 0; i < 3; i++) {
+                for (int i = 0; i < 2; i++) {
                     float ti = th - (0.05 + 0.2 * clamp(sg * 1.5, 0.0, 1.0)) * float(i);
                     float df = blade(fq, ti);
                     ft += cov(df);
@@ -2040,7 +2034,7 @@ void main() {
     // the wind curling into the mouth from the left: curved streaks pulled toward the open end
     if (af > 0.001 && p.x < IX + 6.0) {
         float pr = af * (0.05 + 0.75 * clamp(u_rpm * 1.2 + sg * 1.2, 0.0, 1.0));
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 3; i++) {
             float fi = float(i);
             float ph = t * (0.8 + 0.1 * fi) + hash(vec2(fi, 71.0)) * 3.0;
             float cyc = floor(ph);
@@ -2139,5 +2133,181 @@ void main() {
 }
 `;
 
-module.exports = { shiftbar: SHIFTBAR, arc: ARC, revbar: REVBAR, lights: LIGHTS, fill: FILL, box: BOX, grid: GRID, segbar: SEGBAR, mdash: MDASH, mtach: MTACH, sdash: SDASH, boxes: BOXES, atext: ATEXT, meter: METER, gmeter: GMETER, revarc: REVARC, tiles: TILES, ribbon: RIBBON, deco: DECO, mview: MVIEW, vdash: VDASH, rglass: RGLASS };
+const AVIEW = `// The Alpina theme in one cluster-render "effect" layer (GLSL ES 1.00). Left frame mirrored for the right half.
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+varying vec2 v_uv;
+uniform vec2 u_size;
+uniform vec2 u_path[8];
+uniform vec2 u_navy[8];
+uniform vec2 u_pan[8];
+uniform vec4 u_mk;      // marks: y of the first number, px between numbers, marks between them (speed, revs)
+uniform vec4 u_np;      // needle point left x, y, right x, y
+uniform vec4 u_hole;
+uniform vec4 u_sh;      // upshift: time 0..1 over one second (below 0: none), how hard (the revs it was made at) 0..1
+
+const vec3 WHITE = vec3(0.92, 0.97, 1.0);
+const vec3 RED = vec3(0.92, 0.1, 0.16);
+const float W = 108.0;
+const float SC = 774.5;
+
+float cov(float d) { return clamp(0.5 - d, 0.0, 1.0); }
+float segD(vec2 p, vec2 a, vec2 b) {
+    vec2 pa = p - a, ba = b - a;
+    return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
+}
+float bxd(vec2 p, vec2 a, vec2 b, float w, float hl) {
+    vec2 ba = b - a;
+    float L = length(ba);
+    vec2 t = L > 0.0 ? ba / L : vec2(0.0, 1.0);
+    vec2 d = p - (a + b) * 0.5;
+    vec2 e = abs(vec2(dot(d, t), dot(d, vec2(-t.y, t.x)))) - vec2(L * 0.5 + (L > 0.0 ? 0.0 : hl), w);
+    return max(e.x, e.y);
+}
+void main() {
+    vec2 p = v_uv * u_size;
+    bool R = p.x > u_size.x * 0.5;
+    vec2 q = R ? vec2(u_size.x - p.x, p.y) : p;
+    vec3 c = vec3(0.0);
+    float best = 1e6, s = 0.0, sd = 1e5, acc = 0.0, pos = -1e5, vc = 0.0;
+    if (q.x < 500.0 && q.y > 30.0 && q.y < 640.0) {
+        for (int i = 0; i < 7; i++) {
+            vec2 a = u_path[i], ba = u_path[i + 1] - a;
+            float L = length(ba);
+            float hr = dot(q - a, ba) / (L * L);
+            float h = clamp(hr, 0.0, 1.0);
+            vec2 d = q - (a + ba * h);
+            float dist = length(d);
+            float cs = (ba.x * d.y - ba.y * d.x) / L;
+            if (hr > 0.0 && hr < 1.0) pos = max(pos, cs);
+            if (dist < best) { best = dist; s = acc + h * L; sd = cs; vc = (hr <= 0.0 && i > 0) || (hr >= 1.0 && i < 6) ? 1.0 : 0.0; }
+            acc += L;
+        }
+    }
+    if (vc > 0.5 && pos > -1e4) sd = pos > 0.0 ? best : -best;
+    float ny = R ? u_np.w : u_np.y;
+    float ry = u_mk.x - 6.5 * u_mk.y;
+    float ty = clamp((q.y - 42.0) / 584.4, 0.0, 1.0);
+
+    // blue haze over the bottom line
+    c.rgb += vec3(0.0, 0.35, 0.95) * 0.45 * exp(-abs(q.y - 604.4) / 22.0)
+        * smoothstep(290.0, 340.0, q.x) * (1.0 - smoothstep(560.0, 860.0, q.x));
+
+    if (q.y > 40.0 && q.y < 646.0 && q.x < 740.0) {
+        vec3 cB = c;
+        // navy field and glass panels
+        bool inN = false;
+        float dP = 1e6, dN = 1e6;
+        bool inP = false;
+        for (int i = 0; i < 8; i++) {
+            vec2 a = u_navy[i], b = i == 7 ? u_navy[0] : u_navy[i + 1];
+            if (((a.y > q.y) != (b.y > q.y)) && (q.x < (b.x - a.x) * (q.y - a.y) / (b.y - a.y) + a.x)) inN = !inN;
+            dN = min(dN, segD(q, a, b));
+            a = u_pan[i]; b = i == 7 ? u_pan[0] : u_pan[i + 1];
+            dP = min(dP, segD(q, a, b));
+            if (((a.y > q.y) != (b.y > q.y)) && (q.x < (b.x - a.x) * (q.y - a.y) / (b.y - a.y) + a.x)) inP = !inP;
+        }
+        if (sd > W - 0.5) c = mix(c, mix(vec3(0.0, 0.02, 0.1), vec3(0.01, 0.07, 0.26), ty) + vec3(0.0, 0.3, 0.8) * 0.16 * exp(-(sd - W) / 26.0), cov(inN ? -dN : dN));
+        if (sd > W - 0.5) c = mix(c, vec3(0.45, 0.75, 1.0), 0.75 * cov(abs(dN) - 0.9) * smoothstep(W - 1.0, W + 1.0, sd) * step(0.5, q.x));
+        float dR = inP ? -dP : dP;
+        if (dR < 0.5) {
+            vec2 pd = normalize(u_pan[6] - u_pan[0]);
+            vec2 pn = vec2(pd.y, -pd.x);
+            float side = -dot(q - u_pan[0] - pn * 57.0, pn);
+            vec3 big = mix(vec3(0.01, 0.04, 0.26), vec3(0.02, 0.2, 0.6), pow(ty, 1.3));
+            vec3 sm = mix(vec3(0.02, 0.08, 0.4), vec3(0.04, 0.38, 0.85), pow(ty, 1.1));
+            vec3 g = mix(big, sm, smoothstep(-2.0, 2.0, side));
+            g += vec3(0.1, 0.3, 0.6) * 0.5 * (1.0 - smoothstep(0.0, 120.0, q.y - 120.0 + 0.5 * (q.x - 300.0)));
+            g += vec3(0.3, 0.7, 1.0) * 0.7 * smoothstep(-3.0, 0.0, dR);
+            c = mix(c, g, cov(dR));
+        }
+        // the black dividers
+        { vec2 pd = normalize(u_pan[6] - u_pan[0]); vec2 pn = vec2(pd.y, -pd.x); c = mix(c, vec3(0.0), cov(abs(dot(q - u_pan[0] - pn * 57.0, pn)) - 2.2) * step(1.5, -dR)); }
+        // the band
+        float tf = 1.0 - smoothstep(230.0, 490.0, q.x) * (1.0 - smoothstep(110.0, 320.0, q.y));
+        tf *= tf;
+        if (sd > 0.0 && sd < W) {
+            float lit = smoothstep(ny - 4.0, ny + 46.0, q.y);
+            float ed = 1.0 - sd / W;
+            vec3 bc = mix(vec3(0.02, 0.07, 0.22) + vec3(0.0, 0.05, 0.12) * ed, mix(vec3(0.0, 0.35, 0.95), vec3(0.1, 0.8, 1.0), ed), lit);
+                        bc += vec3(0.5, 0.9, 1.0) * lit * 0.5 * smoothstep(0.85, 1.0, ed) ;
+            if (R) bc = mix(bc, mix(vec3(0.36, 0.05, 0.09), vec3(0.95, 0.1, 0.16), clamp((ry - ny + 190.0) / 225.0, 0.0, 1.0)), 1.0 - smoothstep(ry - 120.0, ry + 10.0, q.y));
+            c = mix(c, bc, smoothstep(0.0, 1.5, sd) * (1.0 - smoothstep(W - 1.0, W + 0.5, sd)) * tf);
+        }
+        c = mix(c, vec3(0.7, 0.9, 1.0), 0.9 * cov(abs(sd - W) - 1.1) * tf);
+        // white marks: level, at every number and between them
+        float u = (u_mk.x - q.y) / u_mk.y;
+        if (s <= SC && sd > 1.0 && u > -0.02 && u < 7.02) {
+            float nn = R ? u_mk.w : u_mk.z;
+            float k = floor(u * nn + 0.5);
+            float mj = step(abs(k / nn - floor(k / nn + 0.5)), 0.01);
+            float yk = floor(u_mk.x - k * u_mk.y / nn + 0.5) + 0.5 * (1.0 - mj);
+            float mc = clamp(0.5 - abs(q.y - yk) + mix(0.5, 1.0, mj), 0.0, 1.0) * clamp(mix(28.0, 58.0, mj) - sd + 0.5, 0.0, 1.0);
+            c = mix(c, WHITE, mc * mix(0.6, 1.0, mj));
+        }
+        // the chevron line
+        float thin = s > SC - 1.0 ? smoothstep(250.0, 470.0, q.x) : 0.0;
+        float rl = mix(5.6, 1.4, smoothstep(424.0, SC, s));   // the line gets thinner up the second leg, to the thin line along the top
+        c = mix(c, mix(WHITE, vec3(0.8, 0.92, 1.0), thin), cov(best - rl) * smoothstep(0.0, 1.0, s + 4.0));
+        if (u_sh.x >= 0.0) {
+            // an upshift sends a pulse of light up both frames and on along the top
+            float sp = u_sh.x * 1700.0 - 80.0, ik = (1.0 - u_sh.x) * (0.35 + 0.65 * u_sh.y);
+            float wv = exp(-pow((s - sp) / 75.0, 2.0)) * ik * step(s, SC + 2.0) * smoothstep(0.0, 1.0, s + 4.0);
+            float wy = exp(-pow((q.y - (626.4 - 0.755 * sp)) / 57.0, 2.0)) * ik;
+            c += vec3(0.35, 0.8, 1.0) * (1.3 * wv * cov(best - rl - 1.5) + wy * (sd > 0.0 && sd < W ? 0.45 * (1.0 - sd / W) * tf : 0.0));
+        }
+        c = mix(cB, c, 1.0 - smoothstep(627.2, 628.4, q.y));   // everything above ends cleanly at the bottom line
+    }
+    // the top line carries on to the middle and fades
+    if (q.x > 480.0 && q.x < 960.0 && abs(q.y - 42.0) < 6.0)
+        c = mix(c, vec3(0.62, 0.8, 1.0), cov(abs(q.y - 42.0) - 1.4) * (1.0 - smoothstep(560.0, 780.0, q.x)));
+    // bottom line and glow
+    if (q.x > 280.0 && q.x < 864.0 && abs(q.y - 626.4) < 40.0) {
+        float dy = abs(q.y - 626.4);
+        c += vec3(0.0, 0.4, 1.0) * 0.6 * exp(-dy / 7.0) * smoothstep(280.0, 340.0, q.x) * (1.0 - smoothstep(560.0, 862.0, q.x));
+        c = mix(c, vec3(0.75, 0.95, 1.0), cov(dy - 1.5) * (1.0 - smoothstep(560.0, 862.0, q.x)));
+    }
+    // the red needle across the band
+    vec2 np = R ? u_np.zw : u_np.xy;
+    float nx = q.x - np.x;
+    if (nx > -47.0 && nx < 180.0) {
+        float ny = abs(q.y - np.y);
+        c += vec3(0.9, 0.05, 0.1) * 0.5 * exp(-ny / 5.0) * smoothstep(-47.0, -30.0, nx) * (1.0 - smoothstep(150.0, 180.0, nx));
+        c = mix(c, vec3(1.0, 0.2, 0.25), cov(ny - 1.9));
+    }
+    // the M: upright, sharp-cut, in the theme's angles, over the three M stripes
+    vec2 mp = p - vec2(960.0, 150.0);
+    float mf = u_sh.x >= 0.0 ? (1.0 - u_sh.x) * (1.0 - u_sh.x) * (0.35 + 0.65 * u_sh.y) : 0.0;
+    if (abs(mp.x) < 70.0 && abs(mp.y) < 54.0) {
+        float md = max(min(min(bxd(mp, vec2(-31.0, 0.0), vec2(-31.0, 0.0), 8.0, 29.0), bxd(mp, vec2(31.0, 0.0), vec2(31.0, 0.0), 8.0, 29.0)),
+            min(bxd(mp, vec2(-31.0, -30.0), vec2(0.0, 6.0), 7.0, 22.0), bxd(mp, vec2(31.0, -30.0), vec2(0.0, 6.0), 7.0, 22.0))), abs(mp.y) - 28.0);
+        c += vec3(0.1, 0.5, 1.0) * (0.25 + 1.4 * mf) * exp(-max(md, 0.0) / 6.0);
+        c = mix(c, mix(vec3(0.45, 0.62, 0.85), vec3(0.1, 0.26, 0.6), clamp((mp.y + 28.0) / 56.0, 0.0, 1.0)), cov(md));
+        c = mix(c, vec3(0.5, 0.75, 1.0), 0.45 * cov(abs(md + 3.0) - 0.6) * cov(-md));
+        float sx = clamp((mp.x + 36.0) / 72.0, 0.0, 1.0);
+        vec3 sc = mix(mix(vec3(0.3, 0.7, 1.0), vec3(0.12, 0.25, 0.85), smoothstep(0.0, 0.5, sx)), RED, smoothstep(0.5, 1.0, sx));
+        c = mix(c, sc * 0.85, cov(abs(mp.y - 40.0) - 4.0) * cov(abs(mp.x) - 36.0));
+    }
+    if (u_sh.x >= 0.0) {
+        // and light runs along the bottom and top lines in towards the middle
+        float ik = 1.7 * (0.35 + 0.65 * u_sh.y) * (1.0 - 0.6 * u_sh.x) * (1.0 - smoothstep(850.0, 960.0, q.x));
+        float xb = 285.0 + u_sh.x * 900.0, xt = 239.0 + (u_sh.x - 0.503) * 1451.0;
+        float db = abs(q.y - 626.4), dt = abs(q.y - 42.0);
+        c += vec3(0.4, 0.85, 1.0) * ik * (exp(-pow((q.x - xb) / 80.0, 2.0)) * step(285.0, q.x) * (0.9 * exp(-db / 4.0) + 0.45 * exp(-db / 22.0))
+            + exp(-pow((q.x - xt) / 80.0, 2.0)) * smoothstep(235.0, 300.0, q.x) * step(0.503, u_sh.x) * (0.9 * exp(-dt / 4.0) + 0.45 * exp(-dt / 22.0)));
+    }
+    if (u_hole.z <= 0.0) c += vec3(0.0, 0.14, 0.4) * 0.6 * exp(-length((p - vec2(960.0, 318.0)) / vec2(240.0, 150.0)));
+    float alpha = 1.0;
+    if (u_hole.z > 0.0) {
+        vec2 hs = u_hole.zw * 0.5;
+        alpha = smoothstep(-70.0, 0.0, (length((p - u_hole.xy - hs) / hs) - 1.0) * min(hs.x, hs.y));
+    }
+    gl_FragColor = vec4(c, alpha);
+}
+`;
+
+module.exports = { shiftbar: SHIFTBAR, arc: ARC, revbar: REVBAR, lights: LIGHTS, fill: FILL, box: BOX, grid: GRID, segbar: SEGBAR, mdash: MDASH, mtach: MTACH, sdash: SDASH, boxes: BOXES, atext: ATEXT, meter: METER, gmeter: GMETER, revarc: REVARC, tiles: TILES, ribbon: RIBBON, deco: DECO, mview: MVIEW, vdash: VDASH, rglass: RGLASS, aview: AVIEW };
 

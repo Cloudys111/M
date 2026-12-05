@@ -499,17 +499,6 @@
       "align": "center"
     },
     {
-      "id": "drive_icon",
-      "type": "icon",
-      "icon": "gauge",
-      "z": 5,
-      "x": 490,
-      "y": 179,
-      "w": 40,
-      "h": 36,
-      "color": "dim"
-    },
-    {
       "id": "speed",
       "type": "text",
       "z": 5,
@@ -518,7 +507,6 @@
       "w": 600,
       "h": 115,
       "text": "{{speed}}",
-      "rate": 80,
       "font": "s_hero",
       "color": [
         255,
@@ -605,7 +593,6 @@
       "w": 230,
       "h": 68,
       "text": "{{speed}}",
-      "rate": 80,
       "font": "s_speed",
       "color": [
         255,
