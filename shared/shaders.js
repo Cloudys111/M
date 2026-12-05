@@ -2173,8 +2173,8 @@ float bxd(vec2 p, vec2 a, vec2 b, float w, float hl) {
 void main() {
     vec2 p = v_uv * u_size;
     if (u_sh.x >= 0.0) {
-        // the screen shake on an upshift, done here (moving layers does not shake the car's cluster): hard for high revs, gone in a second
-        float sa = pow(1.0 - u_sh.x, 1.5) * 12.0 * pow(u_sh.y, 1.6);
+        // the screen shake on an upshift, done here (moving layers does not shake the car's cluster): always visible, 5 px at low revs up to 24 px at the limit, gone in a second
+        float sa = pow(1.0 - u_sh.x, 1.5) * (5.0 + 19.0 * pow(u_sh.y, 1.2));
         p += vec2(sin(u_sh.x * 1130.0), cos(u_sh.x * 971.0) * 0.8) * sa;
     }
     p = vec2(960.0, 626.4) + (p - vec2(960.0, 626.4)) / APS;

@@ -3016,12 +3016,11 @@ class HudApp {
             x.c.uniform(x.ref, 'u_vinyl', x.vinyl.concat([on]));
             x.c.uniform(x.ref, 'u_prog', x.prog.concat([pv]));
         } else if (w.type === 'aview') {
+            // Alpina (v9): the shake, the flash and the animation are all in the shader (u_sh); nothing moves layers, and little is sent
             const A = x.av, us = this.setting('units') === 'us';
             const sp = this._raw('speed'), rpm = this._raw('rpm');
-            const kv = isNum(sp) ? Math.round(us ? sp * 0.621371 : sp) : 0, rv = isNum(rpm) ? Math.round(rpm / 25) * 25 : 0;
-            // the whole screen shakes for one second on each upshift, much harder the higher the revs were when you shifted (hardly at all low down); SHAKE_PX is the hardest it gets
             {
-                const SHAKE_PX = 12, dg = this.car.data();
+                const dg = this.car.data();
                 const gNow = dg && isNum(dg.gear) && dg.gear > 0 && ['R', 'P', 'N'].indexOf(dg.stage) < 0 ? dg.gear : null;
                 const ds = x.shT ? Math.min(0.25, (now - x.shT) / 1000) : 0;
                 x.shT = now;
@@ -3029,25 +3028,20 @@ class HudApp {
                 x.rpmPk = Math.max(isNum(rpm) ? rpm : 0, (x.rpmPk || 0) - 4000 * ds);
                 if (gNow !== null && isNum(x.gPrev) && gNow > x.gPrev && now - (x.shAt || 0) > 250) { x.shAt = now; x.shK = Math.min(1, Math.max(0, (x.rpmPk - 3000) / 4000)); }
                 x.gPrev = gNow;
-                const te = x.shAt ? (now - x.shAt) / 1000 : 99, kk = x.shK || 0;
-                const am = te < 1 ? Math.pow(1 - te, 1.5) * SHAKE_PX * Math.pow(kk, 1.6) : 0;   // one second, dying away; hardly anything for a low-rev shift
-                const ut = te < 1 ? Math.round(te * 50) / 50 : -1;
-                if (ut !== x.shU) { x.shU = ut; x.c.uniform(x.ref, 'u_sh', [ut, kk, 0, 0]); }
-                const ox = am > 0.4 ? Math.round((Math.random() * 2 - 1) * am) : 0, oy = am > 0.4 ? Math.round((Math.random() * 2 - 1) * am * 0.8) : 0;
-                if (ox !== (x.shx || 0) || oy !== (x.shy || 0)) {
-                    x.shx = ox; x.shy = oy;
-                    const of = this._offset();
-                    this.placed.forEach((l) => l.c.set(l.ref, { x: l.x + of.x + ox, y: l.y + of.y + oy }));
-                }
+                const te = x.shAt ? (now - x.shAt) / 1000 : 99;
+                const ut = te < 1 ? Math.round(te * 25) / 25 : -1, kk = Math.round((x.shK || 0) * 20) / 20;
+                if (force || ut !== x.shU) { x.shU = ut; x.c.uniform(x.ref, 'u_sh', [ut, kk, 0, 0]); }
             }
+            const kv = isNum(sp) ? Math.round(us ? sp * 0.621371 : sp) : 0, rv = isNum(rpm) ? Math.round(rpm / 50) * 50 : 0;
             const key = kv + '|' + rv + '|' + (us ? 1 : 0);
             if (!force && key === x.last) return;
-            x.last = key;
+            if (!force && now - (x.npT || 0) < 80) return;      // the two needles move at most 12 times a second
+            x.npT = now; x.last = key;
             const steps = w.speedSteps[us ? 'us' : 'metric'];
             const sl = A.arcY(A.lerp(kv, steps, A.ys)), sr = A.arcY(A.lerp(rv / 1000, A.rv, A.ys));
             const pl = A.at(sl), pr = A.at(sr), mk = w.marks || {};
             x.c.uniform(x.ref, 'u_np', [pl[0], pl[1], pr[0], pr[1]]);
-            x.c.uniform(x.ref, 'u_mk', [A.ys[0], A.ys[0] - A.ys[1], (us ? mk.us : mk.metric) || 3, mk.rpm || 4]);
+            if (force || x.mkU !== us) { x.mkU = us; x.c.uniform(x.ref, 'u_mk', [A.ys[0], A.ys[0] - A.ys[1], (us ? mk.us : mk.metric) || 3, mk.rpm || 4]); }
         } else if (w.type === 'mview') {
             const us = this.setting('units') === 'us';
             const sp = this._raw('speed'), rpm = this._raw('rpm'), fuel = this._raw('fuel'), oil = this._raw('oil');
