@@ -34,6 +34,7 @@ const TYPES = {
     vdash: ['tach', 'segs'],
     mtach: ['side', 'y0', 'y8', 'ym', 'xm', 'kTop', 'kBot', 'wBot', 'wTop'],
     icon: ['icon'],
+    art: ['rgba'],
     swatch: [],
     swatchimg: [],
     boxes: ['boxes'],

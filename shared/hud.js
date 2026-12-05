@@ -295,7 +295,7 @@ const CLAIM_MS = 1000;
 
 const BOOST_SCALE = { factor: 0.01, offset: 0, invalid: 255 }; // see header comment
 // the widget types drawn as pixels (image layers, packed into sheets unless "own": true); the rest are shaders
-const IMAGE_TYPES = { text: true, scale: true, stripe: true, badge: true, gridlabels: true, icon: true, swatchimg: true, nav: true, garland: true };
+const IMAGE_TYPES = { text: true, scale: true, stripe: true, badge: true, gridlabels: true, icon: true, art: true, swatchimg: true, nav: true, garland: true };
 const STATUS_ASK_MS = 2000;      // after a rebuild: ask cluster-render for its own status text
 // an image layer is "stalled" until its first pixels reach cluster-render, which after a rebuild takes a second or two
 // through the upload budget: normal. Only one still stalled this long is logged as a problem (and its recovery)
@@ -2225,6 +2225,7 @@ class HudApp {
         else if (w.type === 'nav') this._navCreate(x);
         else if (w.type === 'garland') { x.tw = new Garland.Twinkle(w); this._blit(x, null, Garland.paint(w, x.tw.lvl, null)); }
         else if (w.type === 'icon') this._blit(x, null, paintIcon(w.icon, w.w, w.h, color(t, w.color || 'fg')));
+        else if (w.type === 'art') this._blit(x, null, Buffer.from(String(w.rgba || ''), 'base64'));
         else if (w.type === 'sdash') {
             c.uniform(ref, 'u_size', [w.w, w.h]);
             c.uniform(ref, 'u_geo', w.geo);
@@ -2893,7 +2894,7 @@ class HudApp {
             x.surge = (x.surge || 0) + (Math.min(1, Math.max(0, x.rate / 3800)) - (x.surge || 0)) * Math.min(1, dt * 6);
             // the intake fan's angle: it idles slowly and spins up the faster the revs climb; with the engine off (under about 250 rpm) it stops and no air moves
             const afc = isNum(rpm) ? Math.min(1, Math.max(0, (rpm - 250) / 400)) : 0;
-            x.fan = ((x.fan || 0) + (2.2 + 9 * x.surge) * afc * afc * (3 - 2 * afc) * dt) % 6.2831853;
+            x.fan = ((x.fan || 0) + (2.2 + 38 * Math.pow(x.surge, 0.8)) * afc * afc * (3 - 2 * afc) * dt) % 6.2831853;
             x.clock = ((x.clock || 0) + dt) % 100;
             // an upshift (a rise in the drive gear) cracks the tube: 0..1 over 2 s, off (-1) after
             const dg = this.car.data();
@@ -2908,6 +2909,17 @@ class HudApp {
             }
             x.gPrev = gNow;
             const brk = x.brkT && now - x.brkT < 2000 ? Math.round((now - x.brkT) / 2000 * 100) / 100 : -1;
+            // the picture layer (the casing PNG) shakes with the shader's screen shake: the same jitter, the opposite way
+            {
+                const ar = this.widgets.get('art');
+                if (ar && ar.c && !ar.sheet) {
+                    const te = brk >= 0 ? brk * 2 : 99, kk2 = Math.round((x.shk || 0) * 50) / 50;
+                    let dx = 0, dy = 0;
+                    if (te < 1) { const sh = Math.max(0, 1 - te / (0.18 + 0.3 * kk2)) * (1 + 19 * Math.pow(kk2, 1.15)); dx = -Math.sin(te * 1130) * sh; dy = -Math.cos(te * 971) * sh; }
+                    const ox = Math.round(dx), oy = Math.round(dy);
+                    if (ox !== ar.shx || oy !== ar.shy) { ar.shx = ox; ar.shy = oy; const of = this._offset(); ar.c.set(ar.ref, { x: ar.w.x + of.x + ox, y: ar.w.y + of.y + oy }); }
+                }
+            }
             const tg = [
                 isNum(sp) ? scaleFrac(us ? sp * 0.621371 : sp, SPEED_SCALE[us ? 'us' : 'metric']) : 0,
                 isNum(rpm) ? rpm / (w.rpmMax || 8000) : 0,
