@@ -2155,7 +2155,7 @@ const vec3 WHITE = vec3(0.92, 0.97, 1.0);
 const vec3 RED = vec3(0.92, 0.1, 0.16);
 const float W = 108.0;
 const float SC = 774.5;
-const float APS = 0.91;      // the whole design is drawn this much smaller, about the bottom middle, to clear the hood over the top corners
+const vec2 APS = vec2(1.0, 0.92);   // the design is drawn 8% lower in height, about the bottom line, to clear the hood over the top corners (full width)
 
 float cov(float d) { return clamp(0.5 - d, 0.0, 1.0); }
 float segD(vec2 p, vec2 a, vec2 b) {
@@ -2172,6 +2172,11 @@ float bxd(vec2 p, vec2 a, vec2 b, float w, float hl) {
 }
 void main() {
     vec2 p = v_uv * u_size;
+    if (u_sh.x >= 0.0) {
+        // the screen shake on an upshift, done here (moving layers does not shake the car's cluster): hard for high revs, gone in a second
+        float sa = pow(1.0 - u_sh.x, 1.5) * 12.0 * pow(u_sh.y, 1.6);
+        p += vec2(sin(u_sh.x * 1130.0), cos(u_sh.x * 971.0) * 0.8) * sa;
+    }
     p = vec2(960.0, 626.4) + (p - vec2(960.0, 626.4)) / APS;
     bool R = p.x > u_size.x * 0.5;
     vec2 q = R ? vec2(u_size.x - p.x, p.y) : p;
