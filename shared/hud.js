@@ -2178,8 +2178,12 @@ class HudApp {
      * goes up; after that only the one rectangle around the pixels that changed, or nothing at all.
      */
     _blitDiff(x, buf) {
+        // Sport perf: only the rectangle that changed goes up (a 3-digit speed was re-sending its whole 600 x 115 box, 276 KB, 5 times a second)
+        const was = x.px;
         x.px = buf;
-        this._blit(x, null, buf);
+        const c = was && was.length === buf.length ? changes(was, buf, x.w.w, x.w.h) : undefined;
+        if (c === undefined) this._blit(x, null, buf);
+        else if (c) this._blit(x, [c.rect], c.px);
     }
 
 
@@ -2879,34 +2883,33 @@ class HudApp {
             const us = this.setting('units') === 'us';
             const sp = this._raw('speed'), rpm = this._raw('rpm'), fuel = this._raw('fuel'), oil = this._raw('oil'), boost = this._raw('boost');
             const q = (v) => Math.round(Math.min(1, Math.max(0, v)) * 500) / 500;
-            const vals = [
-                q(isNum(sp) ? scaleFrac(us ? sp * 0.621371 : sp, SPEED_SCALE[us ? 'us' : 'metric']) : 0),
-                q(isNum(rpm) ? rpm / (w.rpmMax || 8000) : 0),
-                q(isNum(fuel) ? fuel : 0),
-                q(isNum(boost) ? boost / 1.4 : 0),
-            ];
-            // the road's dashes: one dash and gap per ROAD_DASH_M metres driven, 1/64 steps (so standing still writes nothing)
+            const qs = (v, n) => Math.round(Math.min(1, Math.max(0, v)) * n) / n;
+            // Sport perf: every value is sent on its own and only when it changed, the speed band and the road at most 8 times a second
+            // (each send redraws the whole 1920x660 layer, and they were all re-sent together on every tick)
+            const sent = x.sent || (x.sent = {});
+            const put = (k, name, arr, gap) => {
+                const key = arr.join('|'), o = sent[k];
+                if (!force && o && (o.key === key || (gap && now - o.t < gap))) return;
+                sent[k] = { key, t: now };
+                x.c.uniform(x.ref, name, arr);
+            };
+            // the road's dashes: one dash and gap per ROAD_DASH_M metres driven, 1/32 steps (so standing still writes nothing)
             if (w.road) {
-                const now = Date.now(), dt = x.roadT ? Math.min(1, (now - x.roadT) / 1000) : 0;
+                const dt = x.roadT ? Math.min(1, (now - x.roadT) / 1000) : 0;
                 x.roadT = now;
                 x.roadPhase = ((x.roadPhase || 0) + (isNum(sp) ? Math.max(0, sp) / 3.6 : 0) * dt / ROAD_DASH_M) % 1;
-                vals.push(Math.round(x.roadPhase * 64) / 64);
+                put('road', 'u_road', [w.road[0], w.road[1], Math.round(x.roadPhase * 32) / 32 % 1, 1], 125);
             }
-            // upshift sparkle: a rise in the drive gear starts a 1 s fade (1 -> 0) in 1/30 steps, sent as u_spark
+            // upshift sparkle: a rise in the drive gear starts a 1 s fade (1 -> 0) in 1/20 steps, sent as u_spark
             const dg = this.car.data();
             const gNow = dg && isNum(dg.gear) && dg.gear > 0 && (dg.stage === 'D' || !dg.stage) ? dg.gear : null;
             if (gNow !== null && isNum(x.gPrev) && gNow > x.gPrev) x.sparkT = Date.now();
             x.gPrev = gNow;
-            vals.push(x.sparkT ? Math.round(Math.max(0, 1 - (Date.now() - x.sparkT) / 1000) * 30) / 30 : 0);
-            const key = vals.join('|');
-            if (!force && key === x.last) return;
-            x.last = key;
-            if (w.road) x.c.uniform(x.ref, 'u_road', [w.road[0], w.road[1], vals[4], 1]);
-            x.c.uniform(x.ref, 'u_spark', [vals[vals.length - 1]]);
-            x.c.uniform(x.ref, 'u_speed', [vals[0]]);
-            x.c.uniform(x.ref, 'u_rpm', [vals[1]]);
-            x.c.uniform(x.ref, 'u_fuel', [vals[2]]);
-            x.c.uniform(x.ref, 'u_oil', [vals[3]]);
+            put('spark', 'u_spark', [x.sparkT ? Math.round(Math.max(0, 1 - (Date.now() - x.sparkT) / 1000) * 20) / 20 : 0]);
+            put('speed', 'u_speed', [qs(isNum(sp) ? scaleFrac(us ? sp * 0.621371 : sp, SPEED_SCALE[us ? 'us' : 'metric']) : 0, 200)], 125);
+            put('rpm', 'u_rpm', [qs(isNum(rpm) ? rpm / (w.rpmMax || 8000) : 0, 500)]);
+            put('fuel', 'u_fuel', [qs(isNum(fuel) ? fuel : 0, 100)]);
+            put('oil', 'u_oil', [qs(isNum(oil) ? (oil - 50) / 100 : 0, 100)]);
         } else if (w.type === 'rglass') {
             const us = this.setting('units') === 'us';
             // the left tube shows the boost (0..1.4 bar); it travels in the "oil" slot as 50 + 100 x the fraction

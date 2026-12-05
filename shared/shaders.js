@@ -911,14 +911,16 @@ void main() {
         if (u_road.w > 0.5 && p.y > u_road.x + 35.0 && p.y < u_geo.z - 3.0) {
             float dy = p.y - u_road.x;
             float xw = (p.x - u_size.x * 0.5) * u_road.y / dy;          // across, lanes 1 wide
-            float px = dy / u_road.y;                                   // screen px per lane
-            float fade = smoothstep(35.0, 110.0, dy) * (1.0 - smoothstep(-30.0, 0.0, p.y - u_geo.z + 3.0) * 0.5);
-            c.rgb = mix(c.rgb, vec3(0.16, 0.36, 0.95), 0.5 * fade * cov((abs(xw) - 1.75) * px) * mix(0.55, 1.0, dy / (u_geo.z - u_road.x)));
-            float hw = 1.2 + dy * 0.012;                                // line half width px, wider nearer
-            float edge = cov(abs(abs(xw) - 1.5) * px - hw);
-            float dash = step(fract(u_road.y * 120.0 / dy + u_road.z), 0.5);
-            float lane = cov(abs(abs(xw) - 0.5) * px - hw) * dash;
-            c.rgb = mix(c.rgb, vec3(0.85, 0.93, 1.0), fade * max(edge, lane));
+            if (abs(xw) < 2.2) {                                        // only the road itself is worked out (a third of the width)
+                float px = dy / u_road.y;                               // screen px per lane
+                float fade = smoothstep(35.0, 110.0, dy) * (1.0 - smoothstep(-30.0, 0.0, p.y - u_geo.z + 3.0) * 0.5);
+                c.rgb = mix(c.rgb, vec3(0.16, 0.36, 0.95), 0.5 * fade * cov((abs(xw) - 1.75) * px) * mix(0.55, 1.0, dy / (u_geo.z - u_road.x)));
+                float hw = 1.2 + dy * 0.012;                            // line half width px, wider nearer
+                float edge = cov(abs(abs(xw) - 1.5) * px - hw);
+                float dash = step(fract(u_road.y * 120.0 / dy + u_road.z), 0.5);
+                float lane = cov(abs(abs(xw) - 0.5) * px - hw) * dash;
+                c.rgb = mix(c.rgb, vec3(0.85, 0.93, 1.0), fade * max(edge, lane));
+            }
         }
         c.rgb += vec3(0.07, 0.12, 0.22) * exp(-length((p - vec2(u_size.x * 0.5, u_road.x + 28.0)) / vec2(190.0, 30.0)));
         c = bar(p, u_fuelSeg, u_fuel, 0.0, c);
