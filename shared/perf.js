@@ -8,7 +8,7 @@
  */
 const fs = require('fs');
 
-const S = { on: false, last: 0, ticks: 0, gapSum: 0, gapMax: 0, tickAt: 0, msgs: 0, bytes: 0, frames: 0, fbytes: 0, blocked: 0, uni: {}, r: null, cpu0: null, sys0: null, timer: null };
+const S = { on: false, last: 0, ticks: 0, gapSum: 0, gapMax: 0, tickAt: 0, msgs: 0, bytes: 0, frames: 0, fbytes: 0, blocked: 0, uni: {}, r: null, cpu0: null, sys0: null, timer: null, procs0: null, top: [], gpu: null };
 
 function attach(hud) {
     if (S.on || !hud || !hud.client) return;
@@ -48,6 +48,41 @@ function readSys() {
     return o;
 }
 
+
+function readProcs() {
+    const out = {};
+    let list = [];
+    try { list = fs.readdirSync('/proc'); } catch (e) { return null; }
+    list.forEach((d) => {
+        if (!/^\d+$/.test(d)) return;
+        try {
+            const s = fs.readFileSync('/proc/' + d + '/stat', 'utf8'), i = s.lastIndexOf(')');
+            const f = s.slice(i + 2).split(' ');
+            out[d] = { name: s.slice(s.indexOf('(') + 1, i), t: Number(f[11]) + Number(f[12]) };
+        } catch (e) { /* gone */ }
+    });
+    return out;
+}
+/** GPU: whatever the kernel shows (Intel gt_*_freq_mhz, devfreq); the share of the top clock is only a rough load */
+function readGpu() {
+    const rd = (p) => { try { return fs.readFileSync(p, 'utf8').trim(); } catch (e) { return null; } };
+    const num = (p) => { const v = rd(p); return v !== null && /^\d+(\.\d+)?$/.test(v) ? Number(v) : null; };
+    const dr = ['/sys/class/drm/card0', '/sys/class/drm/card1'];
+    for (const d of dr) {
+        const cur = num(d + '/gt_act_freq_mhz') !== null ? num(d + '/gt_act_freq_mhz') : num(d + '/gt_cur_freq_mhz'), max = num(d + '/gt_max_freq_mhz');
+        if (cur !== null) return { text: cur + ' MHz' + (max ? ' of ' + max + ' (' + Math.round(100 * cur / max) + ' %)' : ''), pct: max ? 100 * cur / max : null };
+    }
+    try {
+        const dv = fs.readdirSync('/sys/class/devfreq');
+        for (const n of dv) {
+            const b = '/sys/class/devfreq/' + n, load = rd(b + '/load'), cur = num(b + '/cur_freq'), max = num(b + '/max_freq');
+            if (load !== null) return { text: n + ' load ' + load, pct: parseFloat(load) || null };
+            if (cur !== null && max) return { text: n + ' ' + Math.round(cur / 1e6) + ' of ' + Math.round(max / 1e6) + ' MHz', pct: 100 * cur / max };
+        }
+    } catch (e) { /* no devfreq */ }
+    return null;
+}
+
 function sample() {
     const now = Date.now(), dt = (now - S.last) / 1000;
     if (dt < 1) return;
@@ -63,6 +98,16 @@ function sample() {
         r.appMb = process.memoryUsage().rss / 1048576;
     } catch (e) { /* no process stats */ }
     Object.assign(r, readSys());
+    try {
+        const p = readProcs();
+        if (p && S.procs0) {
+            const rows = [];
+            Object.keys(p).forEach((k) => { const o = S.procs0[k]; if (o) rows.push([p[k].name, (p[k].t - o.t) / dt]); });
+            S.top = rows.sort((a, b) => b[1] - a[1]).slice(0, 3);
+        }
+        S.procs0 = p;
+        S.gpu = readGpu();
+    } catch (e) { /* no /proc */ }
     S.r = r;
     S.last = now; S.ticks = 0; S.gapSum = 0; S.gapMax = 0; S.msgs = 0; S.bytes = 0; S.frames = 0; S.fbytes = 0; S.blocked = 0; S.uni = {};
 }
@@ -77,7 +122,7 @@ function verdict(r) {
 
 function summary() {
     if (!S.on || !S.r) return 'live stats';
-    return Math.round(S.r.ticks) + ' updates/s Â· ' + Math.round(S.r.kb + S.r.fkb) + ' KB/s';
+    return Math.round(S.r.ticks) + ' updates/s, ' + Math.round(S.r.kb + S.r.fkb) + ' KB/s';
 }
 
 const OK = '#7fd3a0', WARN = '#e0a340', BAD = '#ff6a6a', TXT = '#eef2f8', DIM = '#8a96a8', LAB = '#6f7b8f';
@@ -108,9 +153,18 @@ function tab(cv, bottom) {
     row(cv, CX + 18, y, iw, 'App updates (target 25)', f0(r && r.ticks), r && r.ticks < 20 ? WARN : TXT); y += 34;
     row(cv, CX + 18, y, iw, 'Time between updates, average', r ? f0(r.gapAvg) + ' ms' : '--'); y += 34;
     row(cv, CX + 18, y, iw, 'Time between updates, slowest', r ? f0(r.gapMax) + ' ms' : '--', r && r.gapMax > 150 ? WARN : TXT); y += 34;
-    row(cv, CX + 18, y, iw, 'Messages sent', r ? f0(r.msgs) + '  Â·  ' + f1(r.kb) + ' KB' : '--'); y += 34;
-    row(cv, CX + 18, y, iw, 'Picture updates (text)', r ? f0(r.frames) + '  Â·  ' + f0(r.fkb) + ' KB' : '--', r && r.fkb > 600 ? WARN : TXT); y += 34;
+    row(cv, CX + 18, y, iw, 'Messages sent', r ? f0(r.msgs) + '  /  ' + f1(r.kb) + ' KB' : '--'); y += 34;
+    row(cv, CX + 18, y, iw, 'Picture updates (text)', r ? f0(r.frames) + '  /  ' + f0(r.fkb) + ' KB' : '--', r && r.fkb > 600 ? WARN : TXT); y += 34;
     row(cv, CX + 18, y, iw, 'Link backed up', r ? f1(r.blocked) : '--', r && r.blocked > 0 ? BAD : OK);
+    // left bottom: the busiest programs on the car (one core is 100 %)
+    const nrow = Math.min(3, Math.floor((h - 314) / 28) + 1);
+    if (nrow > 0) {
+        head(cv, CX + 18, y + 40, 'Busiest on the car (one core = 100 %)');
+        (S.top.length ? S.top : [['collecting...', 0]]).slice(0, nrow).forEach((e, i) => {
+            const yy = y + 72 + i * 28;
+            row(cv, CX + 18, yy, iw, String(e[0]).slice(0, 26), S.top.length ? f0(e[1]) + ' %' : '', e[1] > 80 ? WARN : TXT);
+        });
+    }
     // right top: sends per value
     const th = 160;
     card(cv, rx, y0, rw, th);
@@ -132,7 +186,7 @@ function tab(cv, bottom) {
     row(cv, rx + 18, y2, w2, 'This app: memory', r && r.appMb !== undefined ? f0(r.appMb) + ' MB' : '--'); y2 += 30;
     row(cv, rx + 18, y2, w2, 'Car: CPU', r && r.cpu !== undefined ? f0(r.cpu) + ' %' : 'not shown', r && r.cpu > 85 ? WARN : TXT); y2 += 30;
     row(cv, rx + 18, y2, w2, 'Car: memory', r && r.memUsed !== undefined ? f0(r.memUsed) + ' / ' + f0(r.memTotal) + ' MB' : 'not shown'); y2 += 30;
-    cv.text('GPU: apps cannot read it on this car', rx + 18, y2 - 2, 15, LAB, { literal: true });
+    row(cv, rx + 18, y2, w2, 'GPU', S.gpu ? S.gpu.text : 'not shown by the car', S.gpu && S.gpu.pct > 85 ? WARN : TXT);
 }
 
 module.exports = { tab, summary, attach, _state: S, _sample: sample };
