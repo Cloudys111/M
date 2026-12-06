@@ -2898,7 +2898,7 @@ class HudApp {
                 const dt = x.roadT ? Math.min(1, (now - x.roadT) / 1000) : 0;
                 x.roadT = now;
                 x.roadPhase = ((x.roadPhase || 0) + (isNum(sp) ? Math.max(0, sp) / 3.6 : 0) * dt / ROAD_DASH_M) % 1;
-                put('road', 'u_road', [w.road[0], w.road[1], Math.round(x.roadPhase * 32) / 32 % 1, 1], 125);
+                put('road', 'u_road', [w.road[0], w.road[1], 0, 1]); // Sport fast: the road stands still, so it is sent once and never redraws the layer
             }
             // upshift sparkle: a rise in the drive gear starts a 1 s fade (1 -> 0) in 1/20 steps, sent as u_spark
             const dg = this.car.data();
@@ -2906,7 +2906,7 @@ class HudApp {
             if (gNow !== null && isNum(x.gPrev) && gNow > x.gPrev) x.sparkT = Date.now();
             x.gPrev = gNow;
             put('spark', 'u_spark', [x.sparkT ? Math.round(Math.max(0, 1 - (Date.now() - x.sparkT) / 1000) * 20) / 20 : 0]);
-            put('speed', 'u_speed', [qs(isNum(sp) ? scaleFrac(us ? sp * 0.621371 : sp, SPEED_SCALE[us ? 'us' : 'metric']) : 0, 200)], 125);
+            put('speed', 'u_speed', [qs(isNum(sp) ? scaleFrac(us ? sp * 0.621371 : sp, SPEED_SCALE[us ? 'us' : 'metric']) : 0, 200)]); // Sport fast: no time limit on the speed band
             put('rpm', 'u_rpm', [qs(isNum(rpm) ? rpm / (w.rpmMax || 8000) : 0, 500)]);
             put('fuel', 'u_fuel', [qs(isNum(fuel) ? fuel : 0, 100)]);
             put('oil', 'u_oil', [qs(isNum(oil) ? (oil - 50) / 100 : 0, 100)]);
