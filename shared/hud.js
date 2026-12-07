@@ -3042,10 +3042,11 @@ class HudApp {
                 const ut = te < 1 ? Math.round(te * 25) / 25 : -1, kk = Math.round((x.shK || 0) * 20) / 20;
                 if (force || ut !== x.shU) { x.shU = ut; x.c.uniform(x.ref, 'u_sh', [ut, kk, 0, 0]); }
             }
-            const kv = isNum(sp) ? Math.round(us ? sp * 0.621371 : sp) : 0, rv = isNum(rpm) ? Math.round(rpm / 100) * 100 : 0;
+            const kv = isNum(sp) ? Math.round(us ? sp * 0.621371 : sp) : 0, rv = isNum(rpm) ? Math.round((x.rN = isNum(x.rN) ? x.rN + (rpm - x.rN) * (1 - Math.exp(-Math.min(200, now - (x.rT || now)) / 55)) : rpm) / 25) * 25 : 0; // Apex smooth: the needle glides
+            x.rT = now;
             const key = kv + '|' + rv + '|' + (us ? 1 : 0);
             if (!force && key === x.last) return;
-            if (!force && now - (x.npT || 0) < 60) return;      // the two needles move at most 8 times a second
+            if (!force && now - (x.npT || 0) < 38) return;      // the two needles move at most 8 times a second
             x.npT = now; x.last = key;
             const steps = w.speedSteps[us ? 'us' : 'metric'];
             const sl = A.arcY(A.lerp(kv, steps, A.ys)), sr = A.arcY(A.lerp(rv / 1000, A.rv, A.ys));
