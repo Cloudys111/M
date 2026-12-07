@@ -2915,9 +2915,16 @@ class HudApp {
             const gNow = dg && isNum(dg.gear) && dg.gear > 0 && (dg.stage === 'D' || !dg.stage) ? dg.gear : null;
             if (gNow !== null && isNum(x.gPrev) && gNow > x.gPrev) x.sparkT = Date.now();
             x.gPrev = gNow;
-            put('spark', 'u_spark', [x.sparkT ? Math.round(Math.max(0, 1 - (Date.now() - x.sparkT) / 1000) * 20) / 20 : 0]);
+            put('spark', 'u_spark', [x.sparkT ? Math.round(Math.max(0, 1 - (Date.now() - x.sparkT) / 1000) * 8) / 8 : 0]);
             put('speed', 'u_speed', [qs(isNum(sp) ? scaleFrac(us ? sp * 0.621371 : sp, SPEED_SCALE[us ? 'us' : 'metric']) : 0, 200)]); // Sport fast: no time limit on the speed band
-            put('rpm', 'u_rpm', [qs(isNum(rpm) ? rpm / (w.rpmMax || 8000) : 0, 500)]);
+            // Sport shift: the band follows the engine itself (rise 35 ms, fall 20 ms), not the 120 ms text filter
+            const rt = this._testRpm(now), rr = isNum(rt) ? rt : this.car.data().rpm;
+            if (isNum(rr)) {
+                const rd = Math.min(200, now - (x.rFt || now)), tc = isNum(x.rF) && rr < x.rF ? 20 : 35;
+                x.rF = isNum(x.rF) ? x.rF + (rr - x.rF) * (1 - Math.exp(-rd / tc)) : rr;
+            } else x.rF = null;
+            x.rFt = now;
+            put('rpm', 'u_rpm', [qs(isNum(x.rF) ? x.rF / (w.rpmMax || 8000) : 0, 500)]);
             put('fuel', 'u_fuel', [qs(isNum(fuel) ? fuel : 0, 100)]);
             put('oil', 'u_oil', [qs(isNum(oil) ? (oil - 50) / 100 : 0, 100)]);
         } else if (w.type === 'rglass') {
