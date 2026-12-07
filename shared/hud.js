@@ -966,7 +966,17 @@ class HudApp {
         this.log.info('connecting to cluster-render at ' + this.socketPath);
         this.started = true;
         this.clients.forEach((c) => c.connect());
-        this.tickTimer = setInterval(() => this._guard('tick', () => this._tick()), TICK_MS);
+        {   // Smooth patch: a drift-free tick (setInterval slid to 46-50 ms; this keeps an exact TICK_MS schedule and skips ahead if it falls far behind)
+            let nextAt = Date.now() + TICK_MS;
+            const run = () => {
+                this._guard('tick', () => this._tick());
+                const n = Date.now();
+                nextAt += TICK_MS;
+                if (nextAt < n - TICK_MS) nextAt = n;
+                this.tickTimer = setTimeout(run, Math.max(1, nextAt - n));
+            };
+            this.tickTimer = setTimeout(run, TICK_MS);
+        }
         this.rainTimer = setInterval(() => this._guard('rain', () => { if (!this.client.ready) return; const nw = Date.now(); this.widgets.forEach((x) => { if (x.w.type === 'rglass') this._update(x, nw, false); }); }), 66);
         // Auto theme: check for sunrise / sunset once a minute; the status line too
         this.themeTimer = setInterval(() => this._guard('theme check', () => {
@@ -2715,7 +2725,7 @@ class HudApp {
         const dt = this.lastTickT ? Math.min(500, now - this.lastTickT) : 0;
         this.lastTickT = now;
         if (!isNum(raw)) { this.rpmF = null; this.rpmShown = null; return; }
-        this.rpmF = isNum(this.rpmF) ? this.rpmF + (raw - this.rpmF) * (1 - Math.exp(-dt / 120)) : raw;
+        this.rpmF = isNum(this.rpmF) ? this.rpmF + (raw - this.rpmF) * (1 - Math.exp(-dt / 45)) : raw;
         if (!isNum(this.rpmShown) || Math.abs(this.rpmF - this.rpmShown) >= 40) this.rpmShown = Math.max(0, Math.round(this.rpmF / 50) * 50);
     }
 
@@ -3035,7 +3045,7 @@ class HudApp {
             const kv = isNum(sp) ? Math.round(us ? sp * 0.621371 : sp) : 0, rv = isNum(rpm) ? Math.round(rpm / 100) * 100 : 0;
             const key = kv + '|' + rv + '|' + (us ? 1 : 0);
             if (!force && key === x.last) return;
-            if (!force && now - (x.npT || 0) < 120) return;      // the two needles move at most 8 times a second
+            if (!force && now - (x.npT || 0) < 60) return;      // the two needles move at most 8 times a second
             x.npT = now; x.last = key;
             const steps = w.speedSteps[us ? 'us' : 'metric'];
             const sl = A.arcY(A.lerp(kv, steps, A.ys)), sr = A.arcY(A.lerp(rv / 1000, A.rv, A.ys));
