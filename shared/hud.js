@@ -260,6 +260,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 const sensors = require('./sensors');
 const { ClusterRender, DEFAULT_PATH } = require('./cluster_render_client.js');
 const Layouts = require('./layouts');
@@ -295,6 +296,38 @@ const CLAIM_MS = 1000;
 
 const BOOST_SCALE = { factor: 0.01, offset: 0, invalid: 255 }; // see header comment
 // the widget types drawn as pixels (image layers, packed into sheets unless "own": true); the rest are shaders
+// Sport split: an "art" widget's "png" (base64 of an 8-bit RGBA PNG, not interlaced) as raw RGBA (w * h * 4 bytes), decoded once when the layer is made
+function decodePng(b64) {
+    const b = Buffer.from(String(b64 || ''), 'base64');
+    if (b.length < 33 || b.readUInt32BE(0) !== 0x89504e47) throw new Error('art png: not a PNG');
+    let w = 0, h = 0, o = 8;
+    const idat = [];
+    while (o + 8 <= b.length) {
+        const n = b.readUInt32BE(o), t = b.toString('latin1', o + 4, o + 8);
+        if (t === 'IHDR') {
+            w = b.readUInt32BE(o + 8); h = b.readUInt32BE(o + 12);
+            if (b[o + 16] !== 8 || b[o + 17] !== 6 || b[o + 20] !== 0) throw new Error('art png: needs 8-bit RGBA, not interlaced');
+        } else if (t === 'IDAT') idat.push(b.slice(o + 8, o + 8 + n));
+        else if (t === 'IEND') break;
+        o += 12 + n;
+    }
+    const raw = zlib.inflateSync(Buffer.concat(idat)), bpr = w * 4, out = Buffer.alloc(w * h * 4);
+    if (!w || !h || raw.length !== h * (bpr + 1)) throw new Error('art png: wrong size');
+    for (let y = 0; y < h; y++) {
+        const f = raw[y * (bpr + 1)], s = y * (bpr + 1) + 1, d = y * bpr;
+        for (let i = 0; i < bpr; i++) {
+            const a = i >= 4 ? out[d + i - 4] : 0, up = y ? out[d - bpr + i] : 0, c = i >= 4 && y ? out[d - bpr + i - 4] : 0;
+            let v = raw[s + i];
+            if (f === 1) v += a;
+            else if (f === 2) v += up;
+            else if (f === 3) v += (a + up) >> 1;
+            else if (f === 4) { const p = a + up - c, pa = Math.abs(p - a), pb = Math.abs(p - up), pc = Math.abs(p - c); v += pa <= pb && pa <= pc ? a : pb <= pc ? up : c; }
+            out[d + i] = v & 255;
+        }
+    }
+    return out;
+}
+
 const IMAGE_TYPES = { text: true, scale: true, stripe: true, badge: true, gridlabels: true, icon: true, art: true, swatchimg: true, nav: true, garland: true };
 const STATUS_ASK_MS = 2000;      // after a rebuild: ask cluster-render for its own status text
 // an image layer is "stalled" until its first pixels reach cluster-render, which after a rebuild takes a second or two
@@ -2239,9 +2272,12 @@ class HudApp {
         else if (w.type === 'nav') this._navCreate(x);
         else if (w.type === 'garland') { x.tw = new Garland.Twinkle(w); this._blit(x, null, Garland.paint(w, x.tw.lvl, null)); }
         else if (w.type === 'icon') this._blit(x, null, paintIcon(w.icon, w.w, w.h, color(t, w.color || 'fg')));
-        else if (w.type === 'art') this._blit(x, null, Buffer.from(String(w.rgba || ''), 'base64'));
-        else if (w.type === 'sdash') {
-            c.uniform(ref, 'u_size', [w.w, w.h]);
+        else if (w.type === 'art') this._blit(x, null, w.png ? decodePng(w.png) : Buffer.from(String(w.rgba || ''), 'base64'));
+        else if (w.type === 'sdash' || w.type === 'sband') {
+            // Sport split: sband is sdash for the rectangle x, y, w, h of the screen "full" (default 1920 x 660)
+            if (w.type === 'sband') { c.uniform(ref, 'u_lsize', [w.w, w.h]); c.uniform(ref, 'u_org', [w.x, w.y]); }
+            if (w.fx) c.set(ref, { visible: false });
+            c.uniform(ref, 'u_size', w.type === 'sband' ? (w.full || [1920, 660]) : [w.w, w.h]);
             c.uniform(ref, 'u_geo', w.geo);
             c.uniform(ref, 'u_k', w.k);
             c.uniform(ref, 'u_w', [w.band]);
@@ -2889,7 +2925,9 @@ class HudApp {
             x.last = key;
             x.c.uniform(x.ref, 'u_value', [q]);
             if (w.peak) x.c.uniform(x.ref, 'u_peak', [pk > q ? pk : -1]);
-        } else if (w.type === 'sdash') {
+        } else if (w.type === 'sdash' || w.type === 'sband') {
+            // Sport split: the speed rectangle (side L) sends the speed and the fuel, the rev rectangle (side R) the rpm and the oil, both the sparkle
+            const sideL = w.side !== 'R', sideR = w.side !== 'L';
             const us = this.setting('units') === 'us';
             const sp = this._raw('speed'), rpm = this._raw('rpm'), fuel = this._raw('fuel'), oil = this._raw('oil'), boost = this._raw('boost');
             const q = (v) => Math.round(Math.min(1, Math.max(0, v)) * 500) / 500;
@@ -2897,14 +2935,15 @@ class HudApp {
             // Sport perf: every value is sent on its own and only when it changed, the speed band and the road at most 8 times a second
             // (each send redraws the whole 1920x660 layer, and they were all re-sent together on every tick)
             const sent = x.sent || (x.sent = {});
+            let live = true; // Sport fx: the full-screen layer (w.fx) is hidden, and sends nothing, except for the 1 s after an upshift
             const put = (k, name, arr, gap) => {
                 const key = arr.join('|'), o = sent[k];
-                if (!force && o && (o.key === key || (gap && now - o.t < gap))) return;
+                if (!live || (!force && o && (o.key === key || (gap && now - o.t < gap)))) return;
                 sent[k] = { key, t: now };
                 x.c.uniform(x.ref, name, arr);
             };
             // the road's dashes: one dash and gap per ROAD_DASH_M metres driven, 1/32 steps (so standing still writes nothing)
-            if (w.road) {
+            if (w.road && w.type === 'sdash') {
                 const dt = x.roadT ? Math.min(1, (now - x.roadT) / 1000) : 0;
                 x.roadT = now;
                 x.roadPhase = ((x.roadPhase || 0) + (isNum(sp) ? Math.max(0, sp) / 3.6 : 0) * dt / ROAD_DASH_M) % 1;
@@ -2915,18 +2954,40 @@ class HudApp {
             const gNow = dg && isNum(dg.gear) && dg.gear > 0 && (dg.stage === 'D' || !dg.stage) ? dg.gear : null;
             if (gNow !== null && isNum(x.gPrev) && gNow > x.gPrev) x.sparkT = Date.now();
             x.gPrev = gNow;
-            put('spark', 'u_spark', [x.sparkT ? Math.round(Math.max(0, 1 - (Date.now() - x.sparkT) / 1000) * 8) / 8 : 0]);
-            put('speed', 'u_speed', [qs(isNum(sp) ? scaleFrac(us ? sp * 0.621371 : sp, SPEED_SCALE[us ? 'us' : 'metric']) : 0, 200)]); // Sport fast: no time limit on the speed band
+            const spv = x.sparkT ? Math.round(Math.max(0, 1 - (Date.now() - x.sparkT) / 1000) * 8) / 8 : 0;
+            if (w.fx) {
+                live = spv > 0;
+                if (live && !x.fxOn) for (const k in sent) delete sent[k]; // (it is shown after the values below are sent)
+            }
+            // Sport smooth: the split layers get the sparkle in 1/17 steps (it was 1/8, so the wave down the band moved 8 times a second); each send only redraws a small rectangle
+            const spf = w.type === 'sband' && x.sparkT ? Math.round(Math.max(0, 1 - (Date.now() - x.sparkT) / 1000) * 17) / 17 : spv;
+            put('spark', 'u_spark', [spf]);
+            // Sport shake: the same jitter the shader had (12 px at the shift, gone after 0.4 s), done by moving the four split layers, which costs no redraw
+            if (w.type === 'sband' && w.side === 'L') {
+                const sq = x.sparkT ? Math.round(Math.max(0, 1 - (Date.now() - x.sparkT) / 1000) * 25) / 25 : 0;
+                const sk = Math.max(0, (sq - 0.6) * 2.5) * 12;
+                const ox = sk > 0 ? Math.round(Math.sin(sq * 1130) * sk) : 0, oy = sk > 0 ? Math.round(Math.cos(sq * 971) * sk) : 0;
+                if (ox !== x.shx || oy !== x.shy) {
+                    x.shx = ox; x.shy = oy;
+                    const of = this._offset();
+                    for (const id of ['s_speed', 's_rpm', 's_art_top', 's_art_mid']) {
+                        const t = this.widgets.get(id);
+                        if (t && t.c && !t.sheet) t.c.set(t.ref, { x: t.w.x + of.x - ox, y: t.w.y + of.y - oy });
+                    }
+                }
+            }
+            if (sideL) put('speed', 'u_speed', [qs(isNum(sp) ? scaleFrac(us ? sp * 0.621371 : sp, SPEED_SCALE[us ? 'us' : 'metric']) : 0, 200)]); // Sport fast: no time limit on the speed band
             // Sport shift: the band follows the engine itself (rise 35 ms, fall 20 ms), not the 120 ms text filter
-            const rt = this._testRpm(now), rr = isNum(rt) ? rt : this.car.data().rpm;
+            const rt = sideR ? this._testRpm(now) : null, rr = isNum(rt) ? rt : (sideR ? this.car.data().rpm : null);
             if (isNum(rr)) {
                 const rd = Math.min(200, now - (x.rFt || now)), tc = isNum(x.rF) && rr < x.rF ? 20 : 35;
                 x.rF = isNum(x.rF) ? x.rF + (rr - x.rF) * (1 - Math.exp(-rd / tc)) : rr;
             } else x.rF = null;
             x.rFt = now;
-            put('rpm', 'u_rpm', [qs(isNum(x.rF) ? x.rF / (w.rpmMax || 8000) : 0, 500)]);
-            put('fuel', 'u_fuel', [qs(isNum(fuel) ? fuel : 0, 100)]);
-            put('oil', 'u_oil', [qs(isNum(oil) ? (oil - 50) / 100 : 0, 100)]);
+            if (sideR) put('rpm', 'u_rpm', [qs(isNum(x.rF) ? x.rF / (w.rpmMax || 8000) : 0, 500)]);
+            if (sideL) put('fuel', 'u_fuel', [qs(isNum(fuel) ? fuel : 0, 100)]);
+            if (sideR) put('oil', 'u_oil', [qs(isNum(oil) ? (oil - 50) / 100 : 0, 100)]);
+            if (w.fx && live !== !!x.fxOn) { x.fxOn = live; x.c.set(x.ref, { visible: live }); }
         } else if (w.type === 'rglass') {
             const us = this.setting('units') === 'us';
             // the left tube shows the boost (0..1.4 bar); it travels in the "oil" slot as 50 + 100 x the fraction

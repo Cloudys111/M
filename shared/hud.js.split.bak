@@ -295,7 +295,7 @@ const CLAIM_MS = 1000;
 
 const BOOST_SCALE = { factor: 0.01, offset: 0, invalid: 255 }; // see header comment
 // the widget types drawn as pixels (image layers, packed into sheets unless "own": true); the rest are shaders
-const IMAGE_TYPES = { text: true, scale: true, stripe: true, badge: true, gridlabels: true, icon: true, swatchimg: true, nav: true, garland: true };
+const IMAGE_TYPES = { text: true, scale: true, stripe: true, badge: true, gridlabels: true, icon: true, art: true, swatchimg: true, nav: true, garland: true };
 const STATUS_ASK_MS = 2000;      // after a rebuild: ask cluster-render for its own status text
 // an image layer is "stalled" until its first pixels reach cluster-render, which after a rebuild takes a second or two
 // through the upload budget: normal. Only one still stalled this long is logged as a problem (and its recovery)
@@ -307,7 +307,7 @@ const MAX_CONN = 4;              // connections a layout may ask for ("conn"): 3
 const MAP_SLOT = [416, 120, 1088, 480];
 const PIXEL_BYTES = 16 * 1024 * 1024;   // cluster-render's pixel memory for every app's images together (CompositorLimits.pixel_bytes)
 const SHEET_AREA_FRAC = 4;       // the first sheet size limit: 1/4 of the target area (see the header)
-const TICK_MS = 50;              // 20 Hz: shift bar and gauges
+const TICK_MS = 40;              // 20 Hz: shift bar and gauges
 const TEXT_MS = 200;             // text re-draws at most 5 times a second (what BMW's own readouts do)
 const TARGET_SIZES = { hud: [800, 480], panel: [1920, 720] };
 const MODE_KEY = { comfort: 'inComfort', sport: 'inSport', eco: 'inEco' };
@@ -966,7 +966,17 @@ class HudApp {
         this.log.info('connecting to cluster-render at ' + this.socketPath);
         this.started = true;
         this.clients.forEach((c) => c.connect());
-        this.tickTimer = setInterval(() => this._guard('tick', () => this._tick()), TICK_MS);
+        {   // Smooth patch: a drift-free tick (setInterval slid to 46-50 ms; this keeps an exact TICK_MS schedule and skips ahead if it falls far behind)
+            let nextAt = Date.now() + TICK_MS;
+            const run = () => {
+                this._guard('tick', () => this._tick());
+                const n = Date.now();
+                nextAt += TICK_MS;
+                if (nextAt < n - TICK_MS) nextAt = n;
+                this.tickTimer = setTimeout(run, Math.max(1, nextAt - n));
+            };
+            this.tickTimer = setTimeout(run, TICK_MS);
+        }
         this.rainTimer = setInterval(() => this._guard('rain', () => { if (!this.client.ready) return; const nw = Date.now(); this.widgets.forEach((x) => { if (x.w.type === 'rglass') this._update(x, nw, false); }); }), 66);
         // Auto theme: check for sunrise / sunset once a minute; the status line too
         this.themeTimer = setInterval(() => this._guard('theme check', () => {
@@ -2178,8 +2188,12 @@ class HudApp {
      * goes up; after that only the one rectangle around the pixels that changed, or nothing at all.
      */
     _blitDiff(x, buf) {
+        // Sport perf: only the rectangle that changed goes up (a 3-digit speed was re-sending its whole 600 x 115 box, 276 KB, 5 times a second)
+        const was = x.px;
         x.px = buf;
-        this._blit(x, null, buf);
+        const c = was && was.length === buf.length ? changes(was, buf, x.w.w, x.w.h) : undefined;
+        if (c === undefined) this._blit(x, null, buf);
+        else if (c) this._blit(x, [c.rect], c.px);
     }
 
 
@@ -2225,6 +2239,7 @@ class HudApp {
         else if (w.type === 'nav') this._navCreate(x);
         else if (w.type === 'garland') { x.tw = new Garland.Twinkle(w); this._blit(x, null, Garland.paint(w, x.tw.lvl, null)); }
         else if (w.type === 'icon') this._blit(x, null, paintIcon(w.icon, w.w, w.h, color(t, w.color || 'fg')));
+        else if (w.type === 'art') this._blit(x, null, Buffer.from(String(w.rgba || ''), 'base64'));
         else if (w.type === 'sdash') {
             c.uniform(ref, 'u_size', [w.w, w.h]);
             c.uniform(ref, 'u_geo', w.geo);
@@ -2249,6 +2264,8 @@ class HudApp {
             c.uniform(ref, 'u_holeR', [this._holeRadius(w)]);
             c.uniform(ref, 'u_anim', [0, 0, 0, -1]);
             c.uniform(ref, 'u_aux', [0, 0, 0, 0]);
+            c.uniform(ref, 'u_org', [w.x, w.y]);
+            c.uniform(ref, 'u_mode', [w.mode || 0]);
         } else if (w.type === 'mview') {
             // the left scale's line: the points where its pieces meet (layer px), each piece straight or an arc ("arcs":
             // [centre x, y, radius, sweep radians], radius 0 = straight), and the arc length at each point (the shader
@@ -2313,6 +2330,35 @@ class HudApp {
             x.prog = pr ? [pr[0] - w.x, pr[1] - w.y, pr[2]] : [0, 0, 0];
             c.uniform(ref, 'u_hole', this._hole(w));
             c.uniform(ref, 'u_holeC', [isNum(w.holeCut) ? w.holeCut : 40]);
+        } else if (w.type === 'aview') {
+            // Alpina (v8): the line, the navy field and the panel (target px, left frame) as flat vec2 lists, padded to 8
+            const pad = (a) => { const o = []; for (let i = 0; i < 8; i++) { const g = a[Math.min(i, a.length - 1)] || [0, 0]; o.push(g[0] - w.x, g[1] - w.y); } return o; };
+            c.uniform(ref, 'u_size', [w.w, w.h]);
+            c.uniform(ref, 'u_path', pad(w.path), { type: 'vec2' });
+            c.uniform(ref, 'u_navy', pad(w.navy), { type: 'vec2' });
+            c.uniform(ref, 'u_pan', pad(w.panelIn), { type: 'vec2' });
+            c.uniform(ref, 'u_hole', this._hole(w));
+            const P = w.path.map((g) => [g[0] - w.x, g[1] - w.y]), cum = [0];
+            for (let i = 0; i < P.length - 1; i++) cum.push(cum[i] + Math.hypot(P[i + 1][0] - P[i][0], P[i + 1][1] - P[i][1]));
+            const ys = w.labelsL.map((g) => g[1] - w.y);   // the numbers' heights: values sit between them, level
+            const lerp = (v, xs, ya) => {
+                if (!(v > xs[0])) return ya[0];
+                for (let i = 0; i < xs.length - 1; i++) if (v <= xs[i + 1]) return ya[i] + (ya[i + 1] - ya[i]) * (v - xs[i]) / (xs[i + 1] - xs[i]);
+                return ya[ya.length - 1];
+            };
+            const arcY = (y) => {
+                for (let i = 0; i < P.length - 1; i++) if ((P[i][1] - y) * (P[i + 1][1] - y) <= 0 && P[i][1] !== P[i + 1][1]) return cum[i] + (y - P[i][1]) / (P[i + 1][1] - P[i][1]) * (cum[i + 1] - cum[i]);
+                return y > P[0][1] ? 0 : cum[cum.length - 1];
+            };
+            const at = (s) => {
+                s = Math.max(0, Math.min(cum[cum.length - 1], s));
+                for (let i = 0; i < P.length - 1; i++) if (s <= cum[i + 1] + 1e-6) { const t = (s - cum[i]) / (cum[i + 1] - cum[i]); return [P[i][0] + (P[i + 1][0] - P[i][0]) * t, P[i][1] + (P[i + 1][1] - P[i][1]) * t]; }
+                return P[P.length - 1];
+            };
+            const rv = [0, 1, 2, 3, 4, 5, 6, 7];
+            x.av = { lerp, arcY, at, ys, rv, red: arcY(lerp((isNum(w.redRpm) ? w.redRpm : 6500) / 1000, rv, ys)) };
+            c.uniform(ref, 'u_mk', [ys[0], ys[0] - ys[1], 3, 4]);
+            c.uniform(ref, 'u_sh', [-1, 0, 0, 0]);
         } else if (w.type === 'mdash') {
             const ty = w.tyres || [0, 0, 0], L = w.gaugeL || {}, R = w.gaugeR || {}, b = w.blade || {};
             const bars = Array.isArray(w.segbars) ? w.segbars.slice(0, 4) : [];
@@ -2679,7 +2725,7 @@ class HudApp {
         const dt = this.lastTickT ? Math.min(500, now - this.lastTickT) : 0;
         this.lastTickT = now;
         if (!isNum(raw)) { this.rpmF = null; this.rpmShown = null; return; }
-        this.rpmF = isNum(this.rpmF) ? this.rpmF + (raw - this.rpmF) * (1 - Math.exp(-dt / 120)) : raw;
+        this.rpmF = isNum(this.rpmF) ? this.rpmF + (raw - this.rpmF) * (1 - Math.exp(-dt / 45)) : raw;
         if (!isNum(this.rpmShown) || Math.abs(this.rpmF - this.rpmShown) >= 40) this.rpmShown = Math.max(0, Math.round(this.rpmF / 50) * 50);
     }
 
@@ -2845,36 +2891,42 @@ class HudApp {
             if (w.peak) x.c.uniform(x.ref, 'u_peak', [pk > q ? pk : -1]);
         } else if (w.type === 'sdash') {
             const us = this.setting('units') === 'us';
-            const sp = this._raw('speed'), rpm = this._raw('rpm'), fuel = this._raw('fuel'), oil = this._raw('oil');
+            const sp = this._raw('speed'), rpm = this._raw('rpm'), fuel = this._raw('fuel'), oil = this._raw('oil'), boost = this._raw('boost');
             const q = (v) => Math.round(Math.min(1, Math.max(0, v)) * 500) / 500;
-            const vals = [
-                q(isNum(sp) ? scaleFrac(us ? sp * 0.621371 : sp, SPEED_SCALE[us ? 'us' : 'metric']) : 0),
-                q(isNum(rpm) ? rpm / (w.rpmMax || 8000) : 0),
-                q(isNum(fuel) ? fuel : 0),
-                q(isNum(oil) ? (oil - 50) / 100 : 0),
-            ];
-            // the road's dashes: one dash and gap per ROAD_DASH_M metres driven, 1/64 steps (so standing still writes nothing)
+            const qs = (v, n) => Math.round(Math.min(1, Math.max(0, v)) * n) / n;
+            // Sport perf: every value is sent on its own and only when it changed, the speed band and the road at most 8 times a second
+            // (each send redraws the whole 1920x660 layer, and they were all re-sent together on every tick)
+            const sent = x.sent || (x.sent = {});
+            const put = (k, name, arr, gap) => {
+                const key = arr.join('|'), o = sent[k];
+                if (!force && o && (o.key === key || (gap && now - o.t < gap))) return;
+                sent[k] = { key, t: now };
+                x.c.uniform(x.ref, name, arr);
+            };
+            // the road's dashes: one dash and gap per ROAD_DASH_M metres driven, 1/32 steps (so standing still writes nothing)
             if (w.road) {
-                const now = Date.now(), dt = x.roadT ? Math.min(1, (now - x.roadT) / 1000) : 0;
+                const dt = x.roadT ? Math.min(1, (now - x.roadT) / 1000) : 0;
                 x.roadT = now;
                 x.roadPhase = ((x.roadPhase || 0) + (isNum(sp) ? Math.max(0, sp) / 3.6 : 0) * dt / ROAD_DASH_M) % 1;
-                vals.push(Math.round(x.roadPhase * 64) / 64);
+                put('road', 'u_road', [w.road[0], w.road[1], 0, 1]); // Sport fast: the road stands still, so it is sent once and never redraws the layer
             }
-            // upshift sparkle: a rise in the drive gear starts a 1 s fade (1 -> 0) in 1/30 steps, sent as u_spark
+            // upshift sparkle: a rise in the drive gear starts a 1 s fade (1 -> 0) in 1/20 steps, sent as u_spark
             const dg = this.car.data();
             const gNow = dg && isNum(dg.gear) && dg.gear > 0 && (dg.stage === 'D' || !dg.stage) ? dg.gear : null;
             if (gNow !== null && isNum(x.gPrev) && gNow > x.gPrev) x.sparkT = Date.now();
             x.gPrev = gNow;
-            vals.push(x.sparkT ? Math.round(Math.max(0, 1 - (Date.now() - x.sparkT) / 1000) * 30) / 30 : 0);
-            const key = vals.join('|');
-            if (!force && key === x.last) return;
-            x.last = key;
-            if (w.road) x.c.uniform(x.ref, 'u_road', [w.road[0], w.road[1], vals[4], 1]);
-            x.c.uniform(x.ref, 'u_spark', [vals[vals.length - 1]]);
-            x.c.uniform(x.ref, 'u_speed', [vals[0]]);
-            x.c.uniform(x.ref, 'u_rpm', [vals[1]]);
-            x.c.uniform(x.ref, 'u_fuel', [vals[2]]);
-            x.c.uniform(x.ref, 'u_oil', [vals[3]]);
+            put('spark', 'u_spark', [x.sparkT ? Math.round(Math.max(0, 1 - (Date.now() - x.sparkT) / 1000) * 8) / 8 : 0]);
+            put('speed', 'u_speed', [qs(isNum(sp) ? scaleFrac(us ? sp * 0.621371 : sp, SPEED_SCALE[us ? 'us' : 'metric']) : 0, 200)]); // Sport fast: no time limit on the speed band
+            // Sport shift: the band follows the engine itself (rise 35 ms, fall 20 ms), not the 120 ms text filter
+            const rt = this._testRpm(now), rr = isNum(rt) ? rt : this.car.data().rpm;
+            if (isNum(rr)) {
+                const rd = Math.min(200, now - (x.rFt || now)), tc = isNum(x.rF) && rr < x.rF ? 20 : 35;
+                x.rF = isNum(x.rF) ? x.rF + (rr - x.rF) * (1 - Math.exp(-rd / tc)) : rr;
+            } else x.rF = null;
+            x.rFt = now;
+            put('rpm', 'u_rpm', [qs(isNum(x.rF) ? x.rF / (w.rpmMax || 8000) : 0, 500)]);
+            put('fuel', 'u_fuel', [qs(isNum(fuel) ? fuel : 0, 100)]);
+            put('oil', 'u_oil', [qs(isNum(oil) ? (oil - 50) / 100 : 0, 100)]);
         } else if (w.type === 'rglass') {
             const us = this.setting('units') === 'us';
             // the left tube shows the boost (0..1.4 bar); it travels in the "oil" slot as 50 + 100 x the fraction
@@ -2891,7 +2943,7 @@ class HudApp {
             x.surge = (x.surge || 0) + (Math.min(1, Math.max(0, x.rate / 3800)) - (x.surge || 0)) * Math.min(1, dt * 6);
             // the intake fan's angle: it idles slowly and spins up the faster the revs climb; with the engine off (under about 250 rpm) it stops and no air moves
             const afc = isNum(rpm) ? Math.min(1, Math.max(0, (rpm - 250) / 400)) : 0;
-            x.fan = ((x.fan || 0) + (2.2 + 9 * x.surge) * afc * afc * (3 - 2 * afc) * dt) % 6.2831853;
+            x.fan = ((x.fan || 0) + (2.2 + 38 * Math.pow(x.surge, 0.8)) * afc * afc * (3 - 2 * afc) * dt) % 6.2831853;
             x.clock = ((x.clock || 0) + dt) % 100;
             // an upshift (a rise in the drive gear) cracks the tube: 0..1 over 2 s, off (-1) after
             const dg = this.car.data();
@@ -2906,6 +2958,17 @@ class HudApp {
             }
             x.gPrev = gNow;
             const brk = x.brkT && now - x.brkT < 2000 ? Math.round((now - x.brkT) / 2000 * 100) / 100 : -1;
+            // the picture layer (the casing PNG) shakes with the shader's screen shake: the same jitter, the opposite way
+            {
+                const ar = this.widgets.get('art');
+                if (ar && ar.c && !ar.sheet) {
+                    const te = brk >= 0 ? brk * 2 : 99, kk2 = Math.round((x.shk || 0) * 50) / 50;
+                    let dx = 0, dy = 0;
+                    if (te < 1) { const sh = Math.max(0, 1 - te / (0.18 + 0.3 * kk2)) * (1 + 19 * Math.pow(kk2, 1.15)); dx = -Math.sin(te * 1130) * sh; dy = -Math.cos(te * 971) * sh; }
+                    const ox = Math.round(dx), oy = Math.round(dy);
+                    if (ox !== ar.shx || oy !== ar.shy) { ar.shx = ox; ar.shy = oy; const of = this._offset(); ar.c.set(ar.ref, { x: ar.w.x + of.x + ox, y: ar.w.y + of.y + oy }); }
+                }
+            }
             const tg = [
                 isNum(sp) ? scaleFrac(us ? sp * 0.621371 : sp, SPEED_SCALE[us ? 'us' : 'metric']) : 0,
                 isNum(rpm) ? rpm / (w.rpmMax || 8000) : 0,
@@ -2917,17 +2980,37 @@ class HudApp {
             x.sm = x.sm ? x.sm.map((v, i) => v + (tg[i] - v) * (i < 2 ? kk : 1)) : tg.slice();
             const qf = (v) => Math.round(Math.min(1, Math.max(0, v)) * 2000) / 2000;
             const vals = x.sm.map(qf);
-            const key = vals.join('|');
-            if (force || key !== x.last) {
-                x.last = key;
-                x.c.uniform(x.ref, 'u_speed', [vals[0]]);
-                x.c.uniform(x.ref, 'u_rpm', [vals[1]]);
-                x.c.uniform(x.ref, 'u_fuel', [vals[2]]);
-                x.c.uniform(x.ref, 'u_oil', [vals[3]]);
-            }
-            x.c.uniform(x.ref, 'u_anim', [Math.round(x.fan * 100) / 100, Math.round(x.clock * 200) / 200, Math.round(x.surge * 50) / 50, brk]);
             const pbrk = x.prevT && now - x.prevT < 2000 ? Math.round((now - x.prevT) / 2000 * 100) / 100 : -1;
-            x.c.uniform(x.ref, 'u_aux', [Math.round((x.shk || 0) * 50) / 50, pbrk, Math.round((x.prevShk || 0) * 50) / 50, isNum(x.gPrev) ? x.gPrev : 0]);
+            const gNum = isNum(x.gPrev) ? x.gPrev : 0;
+            const mode = w.mode || 0;
+            const sendAnim = (fan, clk) => x.c.uniform(x.ref, 'u_anim', [fan, clk, Math.round(x.surge * 50) / 50, brk]);
+            const sendAux = () => x.c.uniform(x.ref, 'u_aux', [Math.round((x.shk || 0) * 50) / 50, pbrk, Math.round((x.prevShk || 0) * 50) / 50, gNum]);
+            if (mode === 7) {
+                // the full-size layer under the rev tube (the speed bar, gear ring, side tubes, smoke): redrawn only when something it shows changes
+                const act = brk >= 0 || pbrk >= 0;
+                const key = vals[0] + '|' + vals[2] + '|' + vals[3] + '|' + gNum + '|' + (act ? brk + ',' + pbrk : 'idle') + '|' + (x.smAct ? 1 : 0);
+                if (force || key !== x.last) {
+                    x.last = key;
+                    x.c.uniform(x.ref, 'u_speed', [vals[0]]);
+                    x.c.uniform(x.ref, 'u_fuel', [vals[2]]);
+                    x.c.uniform(x.ref, 'u_oil', [vals[3]]);
+                    sendAnim(0, 0);
+                    sendAux();
+                    x.smAct = act;
+                }
+            } else {
+                // the whole theme in one layer (0), or only the rev tube, fan and valve (2): redrawn on every tick
+                const key = vals.join('|');
+                if (force || key !== x.last) {
+                    x.last = key;
+                    x.c.uniform(x.ref, 'u_speed', [vals[0]]);
+                    x.c.uniform(x.ref, 'u_rpm', [vals[1]]);
+                    x.c.uniform(x.ref, 'u_fuel', [vals[2]]);
+                    x.c.uniform(x.ref, 'u_oil', [vals[3]]);
+                }
+                sendAnim(Math.round(x.fan * 100) / 100, Math.round(x.clock * 20) / 20);
+                sendAux();
+            }
         } else if (w.type === 'vdash') {
             const T = w.tach, q = (v) => Math.round(Math.min(1, Math.max(0, v)) * 400) / 400;
             const frac = (g) => { const v = g && g.signal ? this._raw(g.signal) : null; return isNum(v) ? q((v - g.min) / (g.max - g.min)) : 0; };
@@ -2949,6 +3032,34 @@ class HudApp {
             x.c.uniform(x.ref, 'u_bar', bu, { type: 'vec4' });
             x.c.uniform(x.ref, 'u_vinyl', x.vinyl.concat([on]));
             x.c.uniform(x.ref, 'u_prog', x.prog.concat([pv]));
+        } else if (w.type === 'aview') {
+            // Alpina (v10): the shake, the flash and the animation are all in the shader (u_sh); nothing moves layers, and little is sent
+            const A = x.av, us = this.setting('units') === 'us';
+            const sp = this._raw('speed'), rpm = this._raw('rpm');
+            {
+                const dg = this.car.data();
+                const gNow = dg && isNum(dg.gear) && dg.gear > 0 && ['R', 'P', 'N'].indexOf(dg.stage) < 0 ? dg.gear : null;
+                const ds = x.shT ? Math.min(0.25, (now - x.shT) / 1000) : 0;
+                x.shT = now;
+                // the revs' recent peak (it falls 4000 rpm/s), because by the time the gear changes the revs are already dropping
+                x.rpmPk = Math.max(isNum(rpm) ? rpm : 0, (x.rpmPk || 0) - 4000 * ds);
+                if (gNow !== null && isNum(x.gPrev) && gNow > x.gPrev && now - (x.shAt || 0) > 250) { x.shAt = now; x.shK = Math.min(1, Math.max(0, (x.rpmPk - 2000) / 5000)); }
+                x.gPrev = gNow;
+                const te = x.shAt ? (now - x.shAt) / 1000 : 99;
+                const ut = te < 1 ? Math.round(te * 25) / 25 : -1, kk = Math.round((x.shK || 0) * 20) / 20;
+                if (force || ut !== x.shU) { x.shU = ut; x.c.uniform(x.ref, 'u_sh', [ut, kk, 0, 0]); }
+            }
+            const kv = isNum(sp) ? Math.round(us ? sp * 0.621371 : sp) : 0, rv = isNum(rpm) ? Math.round((x.rN = isNum(x.rN) ? x.rN + (rpm - x.rN) * (1 - Math.exp(-Math.min(200, now - (x.rT || now)) / 55)) : rpm) / 25) * 25 : 0; // Apex smooth: the needle glides
+            x.rT = now;
+            const key = kv + '|' + rv + '|' + (us ? 1 : 0);
+            if (!force && key === x.last) return;
+            if (!force && now - (x.npT || 0) < 38) return;      // the two needles move at most 8 times a second
+            x.npT = now; x.last = key;
+            const steps = w.speedSteps[us ? 'us' : 'metric'];
+            const sl = A.arcY(A.lerp(kv, steps, A.ys)), sr = A.arcY(A.lerp(rv / 1000, A.rv, A.ys));
+            const pl = A.at(sl), pr = A.at(sr), mk = w.marks || {};
+            x.c.uniform(x.ref, 'u_np', [pl[0], pl[1], pr[0], pr[1]]);
+            if (force || x.mkU !== us) { x.mkU = us; x.c.uniform(x.ref, 'u_mk', [A.ys[0], A.ys[0] - A.ys[1], (us ? mk.us : mk.metric) || 3, mk.rpm || 4]); }
         } else if (w.type === 'mview') {
             const us = this.setting('units') === 'us';
             const sp = this._raw('speed'), rpm = this._raw('rpm'), fuel = this._raw('fuel'), oil = this._raw('oil');

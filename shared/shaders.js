@@ -954,6 +954,20 @@ void main() {
 }
 `;
 
+// Sport split (sband): the same shader as sdash for one small rectangle of the screen. The layer is u_lsize px big and sits at u_org on the
+// 1920x660 screen (u_size stays the whole screen, so every coordinate is the one sdash uses), so a speed or rpm change redraws that
+// rectangle only. Everything outside the rectangles is a baked picture made from sdash (layout "art" widgets). The centre red glow of an upshift
+// is left out (it cannot be split between a picture and a layer), and the shake is done by moving the layers (hud.js).
+const SBAND = (() => {
+    const sub = (src, a, b) => { if (src.split(a).length !== 2) throw new Error('sband: anchor not found: ' + a); return src.replace(a, () => b); };
+    let t = SDASH;
+    t = sub(t, 'uniform vec2 u_size;', 'uniform vec2 u_size;\nuniform vec2 u_lsize;\nuniform vec2 u_org;');
+    t = sub(t, 'vec2 p0 = v_uv * u_size;', 'vec2 p0 = v_uv * u_lsize + u_org;');
+    t = sub(t, 'if (u_spark > 0.001) {\n        vec2 dv', 'if (false) {\n        vec2 dv');
+    t = sub(t, 'if (shk > 0.0) p +=', 'if (false) p +=');
+    return t;
+})();
+
 
 const ATEXT = `// Atlas text for a cluster-render "effect" layer (GLSL ES 1.00): u_cells equal cells across the layer, each
 // showing one glyph of the R8 glyph atlas bound to u_font (u_grid.x columns by u_grid.y rows of cells), picked
@@ -2324,5 +2338,5 @@ void main() {
 }
 `;
 
-module.exports = { shiftbar: SHIFTBAR, arc: ARC, revbar: REVBAR, lights: LIGHTS, fill: FILL, box: BOX, grid: GRID, segbar: SEGBAR, mdash: MDASH, mtach: MTACH, sdash: SDASH, boxes: BOXES, atext: ATEXT, meter: METER, gmeter: GMETER, revarc: REVARC, tiles: TILES, ribbon: RIBBON, deco: DECO, mview: MVIEW, vdash: VDASH, rglass: RGLASS, aview: AVIEW };
+module.exports = { shiftbar: SHIFTBAR, arc: ARC, revbar: REVBAR, lights: LIGHTS, fill: FILL, box: BOX, grid: GRID, segbar: SEGBAR, mdash: MDASH, mtach: MTACH, sdash: SDASH, sband: SBAND, boxes: BOXES, atext: ATEXT, meter: METER, gmeter: GMETER, revarc: REVARC, tiles: TILES, ribbon: RIBBON, deco: DECO, mview: MVIEW, vdash: VDASH, rglass: RGLASS, aview: AVIEW };
 
