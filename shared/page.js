@@ -72,13 +72,24 @@ class Page {
 
     start() {
         const ctx = this.ctx;
-        this.loop = ctx.loop('MAIN', 10, () => this.render());
+        this.loop = ctx.loop('MAIN', 10, () => this.paint());   // Page throttle: see paint()
         ctx.settings.onChange(() => this.kick());
         ctx.onLayout(() => this.kick());
         this.hud.onStatus(() => this.kick());
         this.render();
     }
-    kick() { if (this.loop && this.loop.kick) this.loop.kick(); }
+    kick() { this.dirty = true; if (this.loop && this.loop.kick) this.loop.kick(); }
+    /**
+     * Page throttle: with the GPU renderer the kit's loop calls us once per screen refresh (up to 60 a second) and the page
+     * redrew itself in full every time (about 15-25 ms of CPU each) even when nothing had changed. Now it draws at most 10 times
+     * a second, and at once after a tap, a setting change or any kick().
+     */
+    paint() {
+        const n = Date.now();
+        if (!this.dirty && this.lastDraw && n - this.lastDraw < 100) return undefined;
+        this.dirty = false; this.lastDraw = n;
+        return this.render();
+    }
 
     /* ---------- settings ---------- */
     get(k) { return this.hud.setting(k); }

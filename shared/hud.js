@@ -896,6 +896,10 @@ class HudApp {
             const ci = this.clients.length;
             const c = new ClusterRender(ci ? this.ctx.spec.id + '_' + (ci + 1) : this.ctx.spec.id, this.socketPath);
             this.clients.push(c);
+            {   // FPS counter: counts the 40 ms slots in which an effect update was sent to the cluster (about the frames the theme really shows) for {{fps}}
+                const me = this, u = c.uniform;
+                c.uniform = function () { const s = Math.floor(Date.now() / 40); if (me.fpsSlot !== s) { me.fpsSlot = s; me.fpsN = (me.fpsN || 0) + 1; } return u.apply(this, arguments); };
+            }
             this._wireClientEvents(c, ci);
             if (this.started) { this.log.info('connection ' + (ci + 1) + ' to cluster-render'); c.connect(); }
         }
@@ -1847,6 +1851,12 @@ class HudApp {
             case 'boost': { const v = this._raw('boost'); return usP ? fix(isNum(v) ? v * 14.5038 : v, 1) : fix(v, 2); }
             case 'u:boost': return usP ? 'PSI' : 'BAR';
             case 'u:boostLc': return usP ? 'psi' : 'bar';
+            case 'fps': {   // frames per second the theme is sending: counted over the last second or so
+                const n = Date.now();
+                if (!this.fpsT) { this.fpsT = n; this.fpsN = 0; this.fpsShown = 0; }
+                else if (n - this.fpsT >= 1000) { this.fpsShown = Math.round((this.fpsN || 0) * 1000 / (n - this.fpsT)); this.fpsN = 0; this.fpsT = n; }
+                return String(this.fpsShown || 0);
+            }
             case 'holiday': return this.theme.greeting || '';
             case 'greeting': {                  // the HUD's holiday greeting (hud_holiday.js), only while the car stands
                 const sp = this.car.data().speed;
@@ -2960,12 +2970,13 @@ class HudApp {
                 if (live && !x.fxOn) for (const k in sent) delete sent[k]; // (it is shown after the values below are sent)
             }
             // Sport smooth: the split layers get the sparkle in 1/17 steps (it was 1/8, so the wave down the band moved 8 times a second); each send only redraws a small rectangle
-            const spf = w.type === 'sband' && x.sparkT ? Math.round(Math.max(0, 1 - (Date.now() - x.sparkT) / 1000) * 17) / 17 : spv;
+            const spN = 12;   // Sport light: both bands get the flash in 12 steps a second (it was 17)
+            const spf = w.type === 'sband' && x.sparkT ? Math.round(Math.max(0, 1 - (Date.now() - x.sparkT) / 1000) * spN) / spN : spv;
             put('spark', 'u_spark', [spf]);
             // Sport shake: the same jitter the shader had (12 px at the shift, gone after 0.4 s), done by moving the four split layers, which costs no redraw
             if (w.type === 'sband' && w.side === 'L') {
                 const sq = x.sparkT ? Math.round(Math.max(0, 1 - (Date.now() - x.sparkT) / 1000) * 25) / 25 : 0;
-                const sk = Math.max(0, (sq - 0.6) * 2.5) * 12;
+                const sf = Math.min(1, (isNum(sp) ? sp : 0) / 120), sk = Math.max(0, (sq - 0.6) * 2.5) * (1 + 11 * sf * sf);   // Sport shake by speed: about 1 px under 20 mph, 12 px from 75 mph
                 const ox = sk > 0 ? Math.round(Math.sin(sq * 1130) * sk) : 0, oy = sk > 0 ? Math.round(Math.cos(sq * 971) * sk) : 0;
                 if (ox !== x.shx || oy !== x.shy) {
                     x.shx = ox; x.shy = oy;
@@ -2980,11 +2991,11 @@ class HudApp {
             // Sport shift: the band follows the engine itself (rise 35 ms, fall 20 ms), not the 120 ms text filter
             const rt = sideR ? this._testRpm(now) : null, rr = isNum(rt) ? rt : (sideR ? this.car.data().rpm : null);
             if (isNum(rr)) {
-                const rd = Math.min(200, now - (x.rFt || now)), tc = isNum(x.rF) && rr < x.rF ? 20 : 35;
+                const rd = Math.min(200, now - (x.rFt || now)), tc = isNum(x.rF) && rr < x.rF ? 30 : 35;   // Sport light 2: the band falls a little softer (20 -> 30 ms), so the drop after an upshift steps less
                 x.rF = isNum(x.rF) ? x.rF + (rr - x.rF) * (1 - Math.exp(-rd / tc)) : rr;
             } else x.rF = null;
             x.rFt = now;
-            if (sideR) put('rpm', 'u_rpm', [qs(isNum(x.rF) ? x.rF / (w.rpmMax || 8000) : 0, 500)]);
+            if (sideR) put('rpm', 'u_rpm', [qs(isNum(x.rF) ? x.rF / (w.rpmMax || 8000) : 0, 500)]);   // Sport light 2: no cap on the rpm band's redraws during the flash
             if (sideL) put('fuel', 'u_fuel', [qs(isNum(fuel) ? fuel : 0, 100)]);
             if (sideR) put('oil', 'u_oil', [qs(isNum(oil) ? (oil - 50) / 100 : 0, 100)]);
             if (w.fx && live !== !!x.fxOn) { x.fxOn = live; x.c.set(x.ref, { visible: live }); }

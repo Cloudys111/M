@@ -1,9 +1,3 @@
-# Performance tab, part 3: shows what is behind the GPU load. GPU busy %, which programs use the GPU (when the car says), and a "Find the cause" button that switches this theme's layers off for ~27 s and shows how much of the load goes with it. Run from the M folder.
-$ErrorActionPreference = 'Stop'
-$p = '.\shared\perf.js'
-if (-not (Test-Path $p)) { throw 'shared\perf.js not found: run patch_perf_tab.ps1 and patch_perf_gpu.ps1 first, from the M folder' }
-Copy-Item $p ($p + '.cause.bak') -Force
-$perf = @'
 'use strict';
 /**
  * Performance tab: what the cluster link and the app are doing, live. Counts only while the tab has been opened once.
@@ -331,6 +325,3 @@ function tab(cv, bottom) {
 }
 
 module.exports = { tab, summary, attach, _state: S, _sample: sample, _startTest: startTest, _stepTest: stepTest };
-'@
-[IO.File]::WriteAllText($p, $perf.Replace("`r`n", "`n"), (New-Object Text.UTF8Encoding($false)))
-Write-Host 'perf.js updated (backup perf.js.cause.bak). Restart the app on the car.'

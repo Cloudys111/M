@@ -131,20 +131,40 @@ function readFd() {
     return any ? per : { none: true };
 }
 
-/** the layers of this theme (the app keeps them in hud.placed): all on or all off */
-function setLayers(hud, vis) {
+/** which group a layer belongs to, from the widget that made it: bands (the Sport shaders), art, fills, text (everything else) */
+function groupOf(hud, p) {
+    let g = 'text';
+    try {
+        hud.widgets.forEach((x) => {
+            if (x.ref !== p.ref || !x.w) return;
+            const t = x.w.type;
+            g = (t === 'sdash' || t === 'sband' || t === 'mdash' || t === 'mview' || t === 'aview' || t === 'rglass' || t === 'vdash') ? 'bands' : (t === 'art' || t === 'fill' || t === 'boxes' || t === 'swatchimg') ? 'art' : 'text';
+        });
+    } catch (e) { /* keep text */ }
+    return g;
+}
+/** the layers of this theme (the app keeps them in hud.placed): those of the given groups on or off */
+function setLayers(hud, vis, groups) {
     let n = 0;
-    (hud.placed || []).forEach((p) => { try { p.c.set(p.ref, { visible: vis }); n++; } catch (e) { /* layer gone */ } });
+    (hud.placed || []).forEach((p) => {
+        try {
+            if (groups && groups.indexOf(groupOf(hud, p)) < 0) return;
+            p.c.set(p.ref, { visible: vis }); n++;
+        } catch (e) { /* layer gone */ }
+    });
     return n;
 }
 
-const PHASES = [['Theme on', true], ['Theme layers off', false], ['Theme on again', true]];
-const SETTLE = 3, MEASURE = 6;   // seconds per step: let the GPU clock settle, then average
+// each step: what is switched off (groups), and its name
+const PHASES = [['Theme on', []], ['Shader layers off', ['bands']], ['Art + fills off', ['art']], ['Text off', ['text']], ['Everything off', ['bands', 'art', 'text']], ['Theme on again', []]];
+const SETTLE = 2, MEASURE = 5;   // seconds per step: let the GPU clock settle, then average
+function applyPhase(hud, i) { setLayers(hud, true); if (PHASES[i][1].length) setLayers(hud, false, PHASES[i][1]); }
 function startTest(hud) {
     if (S.test || !hud) return;
     S.res = null;
     S.test = { i: 0, sec: 0, acc: [], res: [], t0: Date.now(), hud };
-    if (!setLayers(hud, PHASES[0][1])) { S.test = null; S.res = { err: 'no layers to switch' }; }
+    if (!(hud.placed || []).length) { S.test = null; S.res = { err: 'no layers to switch' }; return; }
+    applyPhase(hud, 0);
 }
 function endTest(ok) {
     const T = S.test; if (!T) return;
@@ -155,32 +175,36 @@ function endTest(ok) {
 }
 function stepTest() {
     const T = S.test; if (!T) return;
-    if (Date.now() - T.t0 > 60000) return endTest(false);
+    if (Date.now() - T.t0 > 120000) return endTest(false);
     T.sec++;
-    if (T.sec > SETTLE && S.r) T.acc.push({ busy: S.gpu && S.gpu.busy, mhz: S.gpu && S.gpu.mhz, cpu: S.r.cpu, gap: S.r.gapMax });
+    if (T.sec > SETTLE && S.r) T.acc.push({ busy: S.gpu && S.gpu.busy, mhz: S.gpu && S.gpu.mhz, cpu: S.r.cpu });
     if (T.sec >= SETTLE + MEASURE) {
         const av = (k) => { const v = T.acc.map((a) => a[k]).filter((x) => typeof x === 'number' && !isNaN(x)); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
         T.res.push({ name: PHASES[T.i][0], busy: av('busy'), mhz: av('mhz'), cpu: av('cpu') });
         T.i++; T.sec = 0; T.acc = [];
         if (T.i >= PHASES.length) return endTest(true);
-        setLayers(T.hud, PHASES[T.i][1]);
+        applyPhase(T.hud, T.i);
     }
 }
-/** what the test says, as [text, colour] lines */
+/** what the test says, as [text, colour] lines: the baseline, then how much each group is worth */
 function testLines() {
     const R = S.res;
     if (!R) return null;
-    if (R.err) return [['Test ' + R.err, '#e0a340']];
+    if (R.err) return [['Test ' + R.err, WARN]];
     const p = R.phases, f = (x) => (x === null || x === undefined) ? '--' : String(Math.round(x));
-    const lines = p.map((e) => [e.name + ': ' + (e.busy !== null ? f(e.busy) + ' % busy, ' : '') + f(e.mhz) + ' MHz', TXT]);
-    const on = [p[0], p[2]], off = p[1];
-    let key = 'busy', unit = 'points', sc = 1;
-    if (off.busy === null || on.some((e) => e.busy === null)) { key = 'mhz'; unit = 'MHz'; }
-    const onv = (on[0][key] + on[1][key]) / 2, d = onv - off[key];
-    if (isNaN(d)) { lines.push(['The car does not show GPU numbers', WARN]); return lines; }
-    const big = key === 'busy' ? d >= 8 : d >= 60;
-    if (big) { lines.push(['The theme is about ' + Math.round(d) + ' ' + unit + ' of the load.', WARN]); lines.push(['Fewer or lighter layers will help.', WARN]); }
-    else { lines.push(['Theme off changes it by only ' + Math.round(d) + ' ' + unit + '.', OK]); lines.push(['So: BMW cluster, Android Auto or this page.', OK]); }
+    const useBusy = p.every((e) => e.busy !== null);
+    const key = useBusy ? 'busy' : 'mhz', unit = useBusy ? 'pts' : 'MHz', big = useBusy ? 6 : 50;
+    const base = (p[0][key] + p[p.length - 1][key]) / 2;
+    if (isNaN(base)) return [['The car does not show GPU numbers', WARN]];
+    const lines = [['On: ' + f(base) + (useBusy ? ' % busy' : ' MHz') + '   (off: ' + f(p[4][key]) + ')', TXT]];
+    let top = null;
+    for (let i = 1; i <= 3; i++) {
+        const d = base - p[i][key];
+        lines.push([p[i].name + ': ' + (d >= 0 ? '-' : '+') + f(Math.abs(d)) + ' ' + unit, d >= big ? WARN : TXT]);
+        if (!top || d > top[1]) top = [p[i].name, d];
+    }
+    const all = base - p[4][key];
+    lines.unshift([all >= big ? 'Biggest part: ' + top[0].replace(' off', '') : 'Switching the theme off barely changes it: not the theme', all >= big ? WARN : OK]);
     return lines;
 }
 
@@ -293,13 +317,13 @@ function tab(cv, bottom) {
         ['GPU clock', g && g.mhz !== null ? f0(g.mhz) + ' MHz' + (g.max ? ' (rated ' + f0(g.max) + ')' : '') : 'not shown by the car'],
         ['GPU busy (time not idle)', g && g.busy !== null ? f0(g.busy) + ' %' : 'not shown by the car', g && g.busy > 85 ? WARN : TXT],
     ];
-    if (S.gpuProcs === null) gp.push(['Used by', 'the car does not say', DIM]);
+    if (S.gpuProcs === null) { /* the car does not say: no row */ }
     else if (!S.gpuProcs.length) gp.push(['Used by', 'collecting...', DIM]);
     else S.gpuProcs.forEach((e, i) => gp.push([i ? '' : 'Used by', String(e[0]).slice(0, 22) + '  ' + f0(e[1]) + ' %', e[1] > 50 ? WARN : TXT]));
     let y = stack(CX, y0, lw, 'GPU', gp);
     // the test card
     const tl = S.test ? [['Step ' + (S.test.i + 1) + ' of ' + PHASES.length + ': ' + PHASES[S.test.i][0] + ', ' + Math.max(0, SETTLE + MEASURE - S.test.sec) + ' s', WARN]] : testLines();
-    const trows = (tl || [['Switches the theme off for about 27 s', DIM], ['and shows how much GPU load goes with it.', DIM]]).map((e) => [e[0], e[1]]);
+    const trows = (tl || [['Switches parts of the theme off for about 45 s', DIM], ['and shows how much GPU load each part costs.', DIM]]).map((e) => [e[0], e[1]]);
     const bh = 44, ty = y;
     y = stack(CX, ty, lw, 'Find the cause', trows, bh + 4);
     const bw = S.test ? 150 : 210, bx = CX + lw - bw - 18, by = ty + 40;

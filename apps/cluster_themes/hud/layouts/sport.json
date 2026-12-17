@@ -1157,6 +1157,20 @@
       "stripRow": "l"
     },
     {
+      "id": "fps",
+      "type": "text",
+      "z": 3,
+      "x": 144,
+      "y": 646,
+      "w": 150,
+      "h": 29,
+      "text": "{{fps}} fps",
+      "font": "s_unit",
+      "color": "dim",
+      "align": "left",
+      "toggle": "showFps"
+    },
+    {
       "id": "strip_range",
       "type": "text",
       "z": 3,

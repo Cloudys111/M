@@ -926,6 +926,12 @@
       "default": true
     },
     {
+      "key": "showFps",
+      "label": "Show an update counter (fps) in the Sport theme",
+      "type": "bool",
+      "default": false
+    },
+    {
       "key": "cameraNotch",
       "label": "Leave room for the driver camera",
       "type": "bool",
