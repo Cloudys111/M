@@ -240,6 +240,25 @@
       "conn": 2
     },
     {
+      "id": "keep",
+      "type": "fill",
+      "class": "content",
+      "z": 0,
+      "x": 2,
+      "y": 2,
+      "w": 8,
+      "h": 8,
+      "color": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "conn": 2,
+      "keep": true,
+      "toggle": "keepAwake"
+    },
+    {
       "id": "spd0",
       "type": "text",
       "z": 5,

@@ -2777,6 +2777,8 @@ class HudApp {
 
     _update(x, now, force) {
         const w = x.w;
+        // Keep awake: a tiny invisible layer whose colour flips by 1/255 every 40 ms, so the cluster keeps drawing (a test: does a GPU that never idles lag less?)
+        if (w.keep) { if (!force) x.c.uniform(x.ref, 'u_color', [0, 0, Math.floor(now / 40) % 2 ? 0.004 : 0, 1]); return; }
         if (w.type === 'atext') {
             if (!force && now - x.lastPaint < (w.rate || TEXT_MS)) return;
             const s = this._resolve(w.text);

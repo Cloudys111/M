@@ -932,6 +932,12 @@
       "default": false
     },
     {
+      "key": "keepAwake",
+      "label": "Keep the cluster drawing (test for lag after idle)",
+      "type": "bool",
+      "default": false
+    },
+    {
       "key": "cameraNotch",
       "label": "Leave room for the driver camera",
       "type": "bool",
