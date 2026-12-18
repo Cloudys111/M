@@ -2997,6 +2997,11 @@ class HudApp {
                 x.rF = isNum(x.rF) ? x.rF + (rr - x.rF) * (1 - Math.exp(-rd / tc)) : rr;
             } else x.rF = null;
             x.rFt = now;
+            // Sport warm-up 2: with "Keep the cluster drawing" on, the rpm band is redrawn every 40 ms at any speed and any rpm, so the GPU is already working at a higher clock when an upshift flash starts
+            if (sideR && isNum(x.rF) && this.widgets.has('keep') && now - (x.warmT || 0) >= 40) {
+                const wv = qs(x.rF / (w.rpmMax || 8000), 500), so = sent.rpm;
+                if (so && so.key === String([wv])) { x.warmT = now; x.c.uniform(x.ref, 'u_rpm', [wv]); }
+            }
             if (sideR) put('rpm', 'u_rpm', [qs(isNum(x.rF) ? x.rF / (w.rpmMax || 8000) : 0, 500)]);   // Sport light 2: no cap on the rpm band's redraws during the flash
             if (sideL) put('fuel', 'u_fuel', [qs(isNum(fuel) ? fuel : 0, 100)]);
             if (sideR) put('oil', 'u_oil', [qs(isNum(oil) ? (oil - 50) / 100 : 0, 100)]);
