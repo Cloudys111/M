@@ -11,7 +11,7 @@
  */
 const fs = require('fs');
 
-const S = { on: false, last: 0, ticks: 0, gapSum: 0, gapMax: 0, tickAt: 0, msgs: 0, bytes: 0, frames: 0, fbytes: 0, blocked: 0, uni: {}, r: null, cpu0: null, sys0: null, timer: null, procs0: null, top: [], gpu: null, gpuProcs: [], rc6: null, fdAt: 0, fd0: null, fdSkip: 0, test: null, res: null, workMs: 0, workN: 0, pageMs: 0, pageN: 0, pageHooked: false, late: 0, workMax: 0, hud: null, view: 'live', rec: null, recRes: null };
+const S = { on: false, last: 0, ticks: 0, gapSum: 0, gapMax: 0, tickAt: 0, msgs: 0, bytes: 0, frames: 0, fbytes: 0, blocked: 0, uni: {}, r: null, cpu0: null, sys0: null, timer: null, procs0: null, top: [], gpu: null, gpuProcs: [], rc6: null, fdAt: 0, fd0: null, fdSkip: 0, test: null, res: null, workMs: 0, workN: 0, pageMs: 0, pageN: 0, pageHooked: false, late: 0, workMax: 0, gh: [], hud: null, view: 'live', rec: null, recRes: null };
 
 function attach(hud) {
     if (S.on || !hud || !hud.client) return;
@@ -230,25 +230,31 @@ function recStep(r, now) {
 }
 const col = (a, k) => a.map((e) => e[k]).filter((x) => typeof x === 'number' && !isNaN(x));
 const avg = (a, k) => { const v = col(a, k); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; };
+const low = (a, k) => { const v = col(a, k); return v.length ? Math.min.apply(null, v) : null; };
 const peak = (a, k) => { const v = col(a, k); return v.length ? Math.max.apply(null, v) : null; };
 const tot = (a, k) => col(a, k).reduce((s, x) => s + x, 0);
 function analyse(R) {
     const F = R.rows.filter((e) => e.fl), C = R.rows.filter((e) => !e.fl);
     if (!R.shifts || !F.length) return { err: 'No upshift was seen while recording. Shift up a few times and try again.' };
     if (C.length < 3) return { err: 'Too few calm seconds to compare. Record for longer, with some driving between shifts.' };
-    const m = (a) => ({ ticks: avg(a, 'ticks'), gap: peak(a, 'gapMax'), late: avg(a, 'late'), work: avg(a, 'work'), workMax: peak(a, 'workMax'), blocked: tot(a, 'blocked'), cpu: avg(a, 'cpu'), busy: avg(a, 'busy'), mhz: avg(a, 'mhz'), max: peak(a, 'max') });
+    const m = (a) => ({ ticks: avg(a, 'ticks'), gap: peak(a, 'gapMax'), late: avg(a, 'late'), work: avg(a, 'work'), workMax: peak(a, 'workMax'), blocked: tot(a, 'blocked'), cpu: avg(a, 'cpu'), busy: avg(a, 'busy'), bmin: low(a, 'busy'), bmax: peak(a, 'busy'), mhz: avg(a, 'mhz'), max: peak(a, 'max') });
     const f = m(F), c = m(C), n = (x) => (x === null ? 0 : x);
     let v;
+    const lowClk = f.mhz !== null && (f.max ? f.mhz < 0.5 * f.max : f.mhz < 300);
+    const shiftLate = n(f.late) - n(c.late) >= 1.5 || (f.gap > 100 && f.gap > 1.5 * n(c.gap));
     if (f.blocked > 0) v = ['The cluster cannot keep up with the flash', BAD, 'The link to the cluster backed up during the flash: the app sends faster than the cluster draws. The fix is to send less during the flash (fewer steps) or make it cheaper to draw.'];
-    else if (f.gap > 100 || n(f.late) - n(c.late) >= 1.5) {
+    else if (shiftLate) {
         if (f.cpu !== null && f.cpu > 85) v = ['The car\'s CPU is overloaded during a shift', WARN, 'The head unit is using ' + Math.round(f.cpu) + ' % of its CPU while you shift, so this app\'s updates come late (slowest ' + Math.round(f.gap) + ' ms). Something else is busy, often Android Auto.'];
-        else if (f.workMax > 20 || f.work > 10) v = ['The app\'s own update is too slow during a shift', WARN, 'One update takes up to ' + Math.round(f.workMax) + ' ms (calm: ' + Math.round(n(c.work)) + ' ms), so the next one is late. The fix is to do less work per update during the flash.'];
-        else v = ['Updates come late during a shift, but nothing here is overloaded', WARN, 'The app is fast and the CPU is not full, yet updates arrive up to ' + Math.round(f.gap) + ' ms late. Something outside this app is delaying it: record again with Android Auto off to compare.'];
+        else if (n(f.work) - n(c.work) > 5 || f.work > 10) v = ['The app\'s own update is too slow during a shift', WARN, 'An update takes ' + Math.round(n(f.work)) + ' ms on average (calm: ' + Math.round(n(c.work)) + ' ms), so the next one is late. The fix is to do less work per update during the flash.'];
+        else v = ['Updates come later during a shift, but nothing here is overloaded', WARN, 'The app is fast and the CPU is not full, yet updates arrive up to ' + Math.round(f.gap) + ' ms late (calm: ' + Math.round(n(c.gap)) + '). Something outside this app is delaying it: record again with Android Auto off to compare.'];
     } else if (c.busy !== null && c.busy > 85 && n(f.busy) - c.busy < 10) v = ['The GPU is already busy before the shift', WARN, 'It is ' + Math.round(c.busy) + ' % busy even when calm, and the flash adds little. The load comes from something other than the flash (Android Auto and the rest of the screen).'];
-    else if (f.busy !== null && f.busy > 90) {
-        if (f.mhz !== null && f.max && f.mhz < 0.75 * f.max) v = ['The GPU is maxed out but running at a low clock', WARN, 'During the flash it is ' + Math.round(f.busy) + ' % busy at only ' + Math.round(f.mhz) + ' MHz (rated ' + Math.round(f.max) + '). The clock ramps up too slowly: the warm-up should keep it high, so check that Keep the cluster drawing is on.'];
-        else v = ['The flash is too heavy for the GPU', WARN, 'During the flash the GPU is ' + Math.round(f.busy) + ' % busy' + (f.mhz !== null ? ' at ' + Math.round(f.mhz) + ' MHz' : '') + ', so it has no room left. The fix is a cheaper flash: fewer steps or a simpler effect.'];
-    } else v = ['The app, the link and the GPU all keep up', OK, 'Updates arrive on time, the link never backs up and the GPU has room. If it still looks laggy, the cluster\'s own drawing is the slow part, and this page cannot see inside it.'];
+    else if (f.busy !== null && f.busy > 85 && lowClk) v = ['The GPU is busy but its clock stays low', WARN, 'It is ' + Math.round(f.busy) + ' % busy during the flash at only ' + Math.round(f.mhz) + ' MHz (calm: ' + Math.round(n(c.mhz)) + ' MHz). The car is not raising the GPU clock, so the flash has far less to work with than it needs. The app cannot set that clock, so the flash must cost less.'];
+    else if (f.busy !== null && f.busy > 90) v = ['The flash is too heavy for the GPU', WARN, 'During the flash the GPU is ' + Math.round(f.busy) + ' % busy' + (f.mhz !== null ? ' at ' + Math.round(f.mhz) + ' MHz' : '') + ', so it has no room left. The fix is a cheaper flash: fewer steps or a simpler effect.'];
+    else v = ['The app, the link and the GPU all keep up', OK, 'Updates arrive on time, the link never backs up and the GPU has room. If it still looks laggy, the cluster\'s own drawing is the slow part, and this page cannot see inside it.'];
+    // late updates that are there when calm too are not a shift problem: say so on their own line
+    const always = n(c.late) >= 0.8 && n(c.gap) > 100 ? 'Also: updates come late about ' + c.late.toFixed(1) + ' times a second even when calm (up to ' + Math.round(c.gap) + ' ms), so that part is not the shift.' : null;
+    if (always) v[2] += ' ' + always;
+    if (c.bmin !== null && c.bmax !== null && c.bmax - c.bmin >= 40) v[2] += ' Also: the GPU load swings between ' + Math.round(c.bmin) + ' and ' + Math.round(c.bmax) + ' % from one second to the next even when calm, so something loads it in bursts that are not the flash.';
     return { v, f, c, nF: F.length, nC: C.length, shifts: R.shifts };
 }
 function wrap(s, n) {
@@ -275,7 +281,7 @@ function sample() {
     } catch (e) { /* no process stats */ }
     Object.assign(r, readSys());
     try {
-        const p = readProcs();
+        const p = S.rec ? null : readProcs();   // while recording: no scan of every process (it stalls the app about once a second)
         if (p && S.procs0) {
             const rows = [];
             Object.keys(p).forEach((k) => { const o = S.procs0[k]; if (o) rows.push([p[k].name, (p[k].t - o.t) / dt]); });
@@ -284,9 +290,11 @@ function sample() {
         S.procs0 = p;
     } catch (e) { /* no /proc */ }
     try { S.gpu = readGpu(dt); } catch (e) { S.gpu = null; }
+    if (S.gpu && typeof S.gpu.busy === 'number') { S.gh.push(S.gpu.busy); if (S.gh.length > 10) S.gh.shift(); }
     // GPU time per program: the scan opens a few files per program, so it backs off if it is slow
     try {
-        if (S.fdSkip > 0) S.fdSkip--;
+        if (S.rec) { /* recording: skip the per-program GPU scan */ }
+        else if (S.fdSkip > 0) S.fdSkip--;
         else {
             const t0 = Date.now(), fd = readFd(), took = Date.now() - t0;
             if (took > 80) S.fdSkip = 4;
@@ -381,7 +389,7 @@ function tab(cv, bottom) {
         } else if (X && X.err) { wrap(X.err, 62).forEach((s) => lines.push([s, WARN])); }
         else if (X) {
             lines.push([X.v[0], X.v[1]]);
-            wrap(X.v[2], 62).slice(0, 5).forEach((s) => lines.push([s, TXT]));
+            wrap(X.v[2], 62).slice(0, 9).forEach((s) => lines.push([s, TXT]));
             lines.push(['Based on ' + X.shifts + (X.shifts === 1 ? ' shift' : ' shifts') + ' (' + X.nF + ' s of flash, ' + X.nC + ' s calm)', DIM]);
         } else {
             lines.push(['Press Start, then drive and shift up a few times.', DIM]);
@@ -406,6 +414,7 @@ function tab(cv, bottom) {
             ['Link backed up (times)', d(X2.c.blocked, X2.f.blocked), X2.f.blocked > 0 ? BAD : TXT],
             ['Car CPU (%)', d(X2.c.cpu, X2.f.cpu), hi(X2.f.cpu, 85)],
             ['GPU busy (%)', d(X2.c.busy, X2.f.busy), hi(X2.f.busy, 90)],
+            ['GPU busy, low to high (%)', fm(X2.c.bmin) + '-' + fm(X2.c.bmax) + '  ->  ' + fm(X2.f.bmin) + '-' + fm(X2.f.bmax), X2.c.bmax - X2.c.bmin >= 40 ? WARN : TXT],
             ['GPU clock (MHz)', d(X2.c.mhz, X2.f.mhz), TXT],
         ] : [['Nothing recorded yet', DIM]];
         stack(rx, y0, rw, 'Calm against a shift', rows.map((e) => (e.length === 2 ? [e[0], e[1]] : e)));
@@ -415,7 +424,7 @@ function tab(cv, bottom) {
     const g = S.gpu;
     const gp = [
         ['GPU clock', g && g.mhz !== null ? f0(g.mhz) + ' MHz' + (g.max ? ' (rated ' + f0(g.max) + ')' : '') : 'not shown by the car'],
-        ['GPU busy (time not idle)', g && g.busy !== null ? f0(g.busy) + ' %' : 'not shown by the car', g && g.busy > 85 ? WARN : TXT],
+        ['GPU busy (time not idle)', g && g.busy !== null ? f0(g.busy) + ' %' + (S.gh.length >= 4 ? '   10 s: ' + f0(Math.min.apply(null, S.gh)) + ' to ' + f0(Math.max.apply(null, S.gh)) : '') : 'not shown by the car', g && g.busy !== null && (g.busy > 85 || (S.gh.length >= 4 && Math.max.apply(null, S.gh) - Math.min.apply(null, S.gh) >= 40)) ? WARN : TXT],
     ];
     if (S.gpuProcs === null) { /* the car does not say: no row */ }
     else if (!S.gpuProcs.length) gp.push(['Used by', 'collecting...', DIM]);
