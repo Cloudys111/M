@@ -7,14 +7,16 @@
  *  - the app's own CPU and memory; the car's CPU and memory when /proc allows
  *  - the GPU: its clock, how busy it is (time not idle), which programs use it when the kernel says, and a "Find the cause" test that
  *    switches this theme's layers off for a few seconds and shows how much of the GPU load went with them
+ *  - "Catch the lag": records a drive, compares the seconds around each upshift flash with the calm seconds, and says what the cause is
  */
 const fs = require('fs');
 
-const S = { on: false, last: 0, ticks: 0, gapSum: 0, gapMax: 0, tickAt: 0, msgs: 0, bytes: 0, frames: 0, fbytes: 0, blocked: 0, uni: {}, r: null, cpu0: null, sys0: null, timer: null, procs0: null, top: [], gpu: null, gpuProcs: [], rc6: null, fdAt: 0, fd0: null, fdSkip: 0, test: null, res: null, workMs: 0, workN: 0, pageMs: 0, pageN: 0, pageHooked: false };
+const S = { on: false, last: 0, ticks: 0, gapSum: 0, gapMax: 0, tickAt: 0, msgs: 0, bytes: 0, frames: 0, fbytes: 0, blocked: 0, uni: {}, r: null, cpu0: null, sys0: null, timer: null, procs0: null, top: [], gpu: null, gpuProcs: [], rc6: null, fdAt: 0, fd0: null, fdSkip: 0, test: null, res: null, workMs: 0, workN: 0, pageMs: 0, pageN: 0, pageHooked: false, late: 0, workMax: 0, hud: null, view: 'live', rec: null, recRes: null };
 
 function attach(hud) {
     if (S.on || !hud || !hud.client) return;
     S.on = true;
+    S.hud = hud;
     S.last = Date.now();
     const cl = hud.client;
     try {
@@ -27,10 +29,10 @@ function attach(hud) {
         const tk = hud._tick;
         hud._tick = function () {
             const now = Date.now();
-            if (S.tickAt) { const g = now - S.tickAt; S.gapSum += g; if (g > S.gapMax) S.gapMax = g; }
+            if (S.tickAt) { const g = now - S.tickAt; S.gapSum += g; if (g > S.gapMax) S.gapMax = g; if (g > 70) S.late++; }
             S.tickAt = now; S.ticks++;
             const t0 = process.hrtime();
-            try { return tk.apply(this, arguments); } finally { const d = process.hrtime(t0); S.workMs += d[0] * 1e3 + d[1] / 1e6; S.workN++; }
+            try { return tk.apply(this, arguments); } finally { const d = process.hrtime(t0); { const wm = d[0] * 1e3 + d[1] / 1e6; S.workMs += wm; S.workN++; if (wm > S.workMax) S.workMax = wm; } }
         };
     } catch (e) { /* counts stay at 0 */ }
 }
@@ -208,12 +210,60 @@ function testLines() {
     return lines;
 }
 
+// ---- Catch the lag: record a drive, then compare the seconds of an upshift flash with the calm seconds ----
+const REC_MAX = 120;   // seconds
+function startRec() { if (S.rec) return; S.recRes = null; S.rec = { t0: Date.now(), rows: [], shifts: 0, seen: {} }; }
+function stopRec() { const R = S.rec; S.rec = null; if (R) S.recRes = analyse(R); }
+function recStep(r, now) {
+    const R = S.rec;
+    if (!R) return;
+    let fl = false;
+    (S.hud && S.hud.widgets ? S.hud.widgets : new Map()).forEach((x) => {
+        if (!x || !x.sparkT) return;
+        if (now - x.sparkT < 1500) fl = true;
+        const k = Math.floor(x.sparkT / 1000);
+        if (x.sparkT >= R.t0 && !R.seen[k]) { R.seen[k] = 1; R.shifts++; }
+    });
+    const g = S.gpu || {};
+    R.rows.push({ fl, ticks: r.ticks, gapMax: r.gapMax, late: r.late, work: r.work, workMax: r.workMax, blocked: r.blocked, busy: g.busy, mhz: g.mhz, max: g.max, cpu: r.cpu, appCpu: r.appCpu });
+    if (R.rows.length >= REC_MAX) stopRec();
+}
+const col = (a, k) => a.map((e) => e[k]).filter((x) => typeof x === 'number' && !isNaN(x));
+const avg = (a, k) => { const v = col(a, k); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; };
+const peak = (a, k) => { const v = col(a, k); return v.length ? Math.max.apply(null, v) : null; };
+const tot = (a, k) => col(a, k).reduce((s, x) => s + x, 0);
+function analyse(R) {
+    const F = R.rows.filter((e) => e.fl), C = R.rows.filter((e) => !e.fl);
+    if (!R.shifts || !F.length) return { err: 'No upshift was seen while recording. Shift up a few times and try again.' };
+    if (C.length < 3) return { err: 'Too few calm seconds to compare. Record for longer, with some driving between shifts.' };
+    const m = (a) => ({ ticks: avg(a, 'ticks'), gap: peak(a, 'gapMax'), late: avg(a, 'late'), work: avg(a, 'work'), workMax: peak(a, 'workMax'), blocked: tot(a, 'blocked'), cpu: avg(a, 'cpu'), busy: avg(a, 'busy'), mhz: avg(a, 'mhz'), max: peak(a, 'max') });
+    const f = m(F), c = m(C), n = (x) => (x === null ? 0 : x);
+    let v;
+    if (f.blocked > 0) v = ['The cluster cannot keep up with the flash', BAD, 'The link to the cluster backed up during the flash: the app sends faster than the cluster draws. The fix is to send less during the flash (fewer steps) or make it cheaper to draw.'];
+    else if (f.gap > 100 || n(f.late) - n(c.late) >= 1.5) {
+        if (f.cpu !== null && f.cpu > 85) v = ['The car\'s CPU is overloaded during a shift', WARN, 'The head unit is using ' + Math.round(f.cpu) + ' % of its CPU while you shift, so this app\'s updates come late (slowest ' + Math.round(f.gap) + ' ms). Something else is busy, often Android Auto.'];
+        else if (f.workMax > 20 || f.work > 10) v = ['The app\'s own update is too slow during a shift', WARN, 'One update takes up to ' + Math.round(f.workMax) + ' ms (calm: ' + Math.round(n(c.work)) + ' ms), so the next one is late. The fix is to do less work per update during the flash.'];
+        else v = ['Updates come late during a shift, but nothing here is overloaded', WARN, 'The app is fast and the CPU is not full, yet updates arrive up to ' + Math.round(f.gap) + ' ms late. Something outside this app is delaying it: record again with Android Auto off to compare.'];
+    } else if (c.busy !== null && c.busy > 85 && n(f.busy) - c.busy < 10) v = ['The GPU is already busy before the shift', WARN, 'It is ' + Math.round(c.busy) + ' % busy even when calm, and the flash adds little. The load comes from something other than the flash (Android Auto and the rest of the screen).'];
+    else if (f.busy !== null && f.busy > 90) {
+        if (f.mhz !== null && f.max && f.mhz < 0.75 * f.max) v = ['The GPU is maxed out but running at a low clock', WARN, 'During the flash it is ' + Math.round(f.busy) + ' % busy at only ' + Math.round(f.mhz) + ' MHz (rated ' + Math.round(f.max) + '). The clock ramps up too slowly: the warm-up should keep it high, so check that Keep the cluster drawing is on.'];
+        else v = ['The flash is too heavy for the GPU', WARN, 'During the flash the GPU is ' + Math.round(f.busy) + ' % busy' + (f.mhz !== null ? ' at ' + Math.round(f.mhz) + ' MHz' : '') + ', so it has no room left. The fix is a cheaper flash: fewer steps or a simpler effect.'];
+    } else v = ['The app, the link and the GPU all keep up', OK, 'Updates arrive on time, the link never backs up and the GPU has room. If it still looks laggy, the cluster\'s own drawing is the slow part, and this page cannot see inside it.'];
+    return { v, f, c, nF: F.length, nC: C.length, shifts: R.shifts };
+}
+function wrap(s, n) {
+    const out = []; let line = '';
+    String(s).split(' ').forEach((w) => { if ((line + ' ' + w).trim().length > n) { out.push(line); line = w; } else line = (line + ' ' + w).trim(); });
+    if (line) out.push(line);
+    return out;
+}
+
 function sample() {
     const now = Date.now(), dt = (now - S.last) / 1000;
     if (dt < 1) return;
     const r = {
         dt, ticks: S.ticks / dt, gapAvg: S.ticks > 1 ? S.gapSum / (S.ticks - 1) : 0, gapMax: S.gapMax,
-        work: S.workN ? S.workMs / S.workN : 0, pageMs: S.pageN ? S.pageMs / S.pageN : 0, pageFps: S.pageN / dt,
+        work: S.workN ? S.workMs / S.workN : 0, workMax: S.workMax, late: S.late / dt, pageMs: S.pageN ? S.pageMs / S.pageN : 0, pageFps: S.pageN / dt,
         msgs: S.msgs / dt, kb: S.bytes / 1024 / dt, frames: S.frames / dt, fkb: S.fbytes / 1024 / dt, blocked: S.blocked / dt,
         uni: Object.keys(S.uni).map((k) => [k, S.uni[k] / dt]).sort((a, b) => b[1] - a[1]),
     };
@@ -252,7 +302,8 @@ function sample() {
         }
     } catch (e) { S.gpuProcs = null; }
     S.r = r;
-    S.last = now; S.workMs = 0; S.workN = 0; S.pageMs = 0; S.pageN = 0; S.ticks = 0; S.gapSum = 0; S.gapMax = 0; S.msgs = 0; S.bytes = 0; S.frames = 0; S.fbytes = 0; S.blocked = 0; S.uni = {};
+    try { recStep(r, now); } catch (e) { S.rec = null; }
+    S.last = now; S.workMs = 0; S.workN = 0; S.workMax = 0; S.late = 0; S.pageMs = 0; S.pageN = 0; S.ticks = 0; S.gapSum = 0; S.gapMax = 0; S.msgs = 0; S.bytes = 0; S.frames = 0; S.fbytes = 0; S.blocked = 0; S.uni = {};
     stepTest();
 }
 
@@ -284,7 +335,7 @@ const f1 = (v) => (v === undefined || v === null || isNaN(v)) ? '--' : v.toFixed
 /** the tab body (installed as Page.prototype.perfTab; `this` is the page) */
 function tab(cv, bottom) {
     attach(this.hud);
-    if (!S.timer) S.timer = setInterval(() => { if (this.tab === 'perf' || S.test) { sample(); this.kick(); } }, 1000);
+    if (!S.timer) S.timer = setInterval(() => { if (this.tab === 'perf' || S.test || S.rec) { sample(); this.kick(); } }, 1000);
     if (!S.pageHooked) {
         S.pageHooked = true;
         const rn = this.render;
@@ -297,6 +348,14 @@ function tab(cv, bottom) {
     cv.roundRect(CX, 82, 10, 10, 5, v[1]);
     cv.text(v[0], CX + 22, 93, 19, v[1], { font: 'bold', literal: true });
     const y0 = 112, lim = bottom - 6, RH = 28;
+    // view switch (top right)
+    [['live', 'Live', 96], ['catch', S.rec ? 'Recording' : 'Catch the lag', 190]].reduce((x, e) => {
+        const on = S.view === e[0];
+        cv.roundRect(x, 64, e[2], 34, 17, on ? '#2b7fff' : '#ffffff14');
+        cv.text(e[1], x + e[2] / 2, 87, 16, TXT, { align: 'center', font: 'bold', literal: true });
+        cv.target(x, 64, e[2], 34, () => { S.view = e[0]; this.kick(); }, 'perf:view:' + e[0], 17);
+        return x + e[2] + 10;
+    }, CR - 96 - 190 - 10);
     // a card: title, rows [name, value, colour], drawn at (x, y); rows that do not fit are left out; returns the next y
     const stack = (x, y, w, title, rows, extra) => {
         const top = extra || 0;
@@ -311,6 +370,47 @@ function tab(cv, bottom) {
         }
         return y + h + 12;
     };
+    if (S.view === 'catch') {
+        const R = S.rec, X = S.recRes;
+        const lines = [];
+        let bh2 = 0;
+        if (R) {
+            const secs = Math.round((Date.now() - R.t0) / 1000);
+            lines.push(['Recording: ' + secs + ' s of ' + REC_MAX + ', ' + R.shifts + (R.shifts === 1 ? ' shift' : ' shifts') + ' seen', WARN]);
+            lines.push(['Drive and shift up a few times. Press Stop when done.', DIM]);
+        } else if (X && X.err) { wrap(X.err, 62).forEach((s) => lines.push([s, WARN])); }
+        else if (X) {
+            lines.push([X.v[0], X.v[1]]);
+            wrap(X.v[2], 62).slice(0, 5).forEach((s) => lines.push([s, TXT]));
+            lines.push(['Based on ' + X.shifts + (X.shifts === 1 ? ' shift' : ' shifts') + ' (' + X.nF + ' s of flash, ' + X.nC + ' s calm)', DIM]);
+        } else {
+            lines.push(['Press Start, then drive and shift up a few times.', DIM]);
+            lines.push(['It records up to 2 minutes, compares each upshift', DIM]);
+            lines.push(['flash with the calm seconds, and names the cause.', DIM]);
+        }
+        const bh = 44, ty = y0;
+        const yl = stack(CX, ty, lw, 'Catch the lag', lines.map((e) => [e[0], e[1]]), bh + 4);
+        const bw = R ? 150 : 150, bx = CX + lw - bw - 18, by = ty + 40;
+        cv.roundRect(bx, by, bw, bh - 4, 18, R ? '#ffffff14' : '#2b7fff');
+        cv.text(R ? 'Stop' : 'Start', bx + bw / 2, by + 26, 17, TXT, { align: 'center', font: 'bold', literal: true });
+        cv.target(bx, by, bw, bh - 4, () => { if (S.rec) stopRec(); else startRec(); this.kick(); }, 'perf:rec', 18);
+        // right: calm against flash
+        const X2 = X && !X.err ? X : null, fm = (a, dec) => (a === null || a === undefined || isNaN(a) ? '--' : dec ? a.toFixed(1) : String(Math.round(a))), d = (a, b, dec) => fm(a, dec) + '  ->  ' + fm(b, dec);
+        const hi = (b, lim2) => X2 && b !== null && b !== undefined && b > lim2 ? WARN : TXT;
+        const rows = X2 ? [
+            ['Calm  ->  shift', '', DIM],
+            ['App updates per second', d(X2.c.ticks, X2.f.ticks), X2.f.ticks < 20 ? WARN : TXT],
+            ['Slowest update (ms)', d(X2.c.gap, X2.f.gap), hi(X2.f.gap, 100)],
+            ['Late updates per second', d(X2.c.late, X2.f.late, 1), hi(X2.f.late, 1.5)],
+            ['Work per update (ms)', d(X2.c.work, X2.f.work, 1), hi(X2.f.work, 10)],
+            ['Link backed up (times)', d(X2.c.blocked, X2.f.blocked), X2.f.blocked > 0 ? BAD : TXT],
+            ['Car CPU (%)', d(X2.c.cpu, X2.f.cpu), hi(X2.f.cpu, 85)],
+            ['GPU busy (%)', d(X2.c.busy, X2.f.busy), hi(X2.f.busy, 90)],
+            ['GPU clock (MHz)', d(X2.c.mhz, X2.f.mhz), TXT],
+        ] : [['Nothing recorded yet', DIM]];
+        stack(rx, y0, rw, 'Calm against a shift', rows.map((e) => (e.length === 2 ? [e[0], e[1]] : e)));
+        return;
+    }
     // left: the GPU, then the test
     const g = S.gpu;
     const gp = [
@@ -348,4 +448,4 @@ function tab(cv, bottom) {
     if (lim - y2 > 90) stack(rx, y2, rw, 'Busiest on the car (one core = 100 %)', (S.top.length ? S.top : [['collecting...', 0]]).map((e) => [String(e[0]).slice(0, 26), S.top.length ? f0(e[1]) + ' %' : '', e[1] > 80 ? WARN : TXT]));
 }
 
-module.exports = { tab, summary, attach, _state: S, _sample: sample, _startTest: startTest, _stepTest: stepTest };
+module.exports = { tab, summary, attach, _state: S, _startRec: startRec, _stopRec: stopRec, _sample: sample, _startTest: startTest, _stepTest: stepTest };
