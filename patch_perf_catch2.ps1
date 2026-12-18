@@ -1,4 +1,4 @@
-# Performance tab, part 6: Catch the lag compares the shift with the calm seconds before blaming the app, says when the GPU is busy but its clock stays low, points out when the GPU load swings from second to second even when calm, shows the GPU's low-to-high range on the Live view too, and scans less while recording. Overwrites shared\perf.js. Run from the M folder.
+# Performance tab, part 6: Catch the lag compares the shift with the calm seconds before blaming the app, says when the GPU is busy but its clock stays low, points out when the GPU load swings from second to second even when calm, shows the GPU's low-to-high range on the Live view too, and scans and draws less while recording (so the recording does not load the GPU it measures). Overwrites shared\perf.js. Run from the M folder.
 $ErrorActionPreference = 'Stop'
 $p = '.\shared\perf.js'
 if (-not (Test-Path $p)) { throw 'shared\perf.js not found: run patch_perf_catch.ps1 first, from the M folder' }
@@ -349,7 +349,7 @@ const f1 = (v) => (v === undefined || v === null || isNaN(v)) ? '--' : v.toFixed
 /** the tab body (installed as Page.prototype.perfTab; `this` is the page) */
 function tab(cv, bottom) {
     attach(this.hud);
-    if (!S.timer) S.timer = setInterval(() => { if (this.tab === 'perf' || S.test || S.rec) { sample(); this.kick(); } }, 1000);
+    if (!S.timer) S.timer = setInterval(() => { if (this.tab === 'perf' || S.test) { sample(); this.kick(); } else if (S.rec) sample(); }, 1000);
     if (!S.pageHooked) {
         S.pageHooked = true;
         const rn = this.render;
