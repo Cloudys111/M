@@ -140,7 +140,7 @@ function groupOf(hud, p) {
         hud.widgets.forEach((x) => {
             if (x.ref !== p.ref || !x.w) return;
             const t = x.w.type;
-            g = (t === 'sdash' || t === 'sband' || t === 'mdash' || t === 'mview' || t === 'aview' || t === 'rglass' || t === 'vdash') ? 'bands' : (t === 'art' || t === 'fill' || t === 'boxes' || t === 'swatchimg') ? 'art' : 'text';
+            g = (t === 'sdash' || t === 'sband' || t === 'mpbar' || t === 'mpgauge' || t === 'mdash' || t === 'mview' || t === 'aview' || t === 'rglass' || t === 'vdash') ? 'bands' : (t === 'art' || t === 'fill' || t === 'boxes' || t === 'swatchimg') ? 'art' : 'text';
         });
     } catch (e) { /* keep text */ }
     return g;

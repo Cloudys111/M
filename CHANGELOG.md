@@ -2,6 +2,10 @@
 
 Newest first. Dates are when the build was pushed.
 
+## Dec 26 2026
+
+- **Cluster Themes 0.20.0:** a new theme, **M+**, in Dyno's place: the slanted red rpm bar of the newer M cars, with an upshift animation and a shake that follows the revs and how hard the car pulls. Not yet tested on a car.
+
 ## Nov 28 2026
 
 - **Cluster Themes 0.19.11, HUD Widgets 0.15.10:** a **Power** setting in Cluster Themes (issue #37): hp or kW, whatever the speed unit. It starts on Match speed (hp with mph, kW with km/h), so nothing changes until you pick one. The Map tab and the README now use the new name of robertnisipeanu's app, Maps on cluster (it was Waze on Cluster). Not yet tested on a car.

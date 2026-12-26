@@ -148,17 +148,16 @@ const THEMES = {
         bg: [0, 0, 0, 255], panel: [0, 0, 0, 255], line: [96, 110, 126, 255], head: [120, 212, 222, 255],
         ink: [12, 12, 14, 255], accent: [120, 212, 222, 255], well: [0, 0, 0, 255],
     },
-    // Dyno (layout dyno.json, Nov 8 2026): readout tiles in BMW M's colours: near-black tiles with an M light-blue
-    // strip, bars light blue -> dark blue -> red (bar1, bar2, hot), a tile goes M red (warn) over its warning limit
-    dyno: {
-        name: 'Dyno',
-        fg: [242, 245, 250, 255], dim: [150, 164, 184, 255], track: [255, 255, 255, 28], arc: [0, 150, 224, 255],
+    // M+ (layout mplus.json, Dec 2026): after the Sport view of the curved-display M cars: a slanted red rpm bar, a big gear, navy panel
+    mplus: {
+        name: 'M+',
+        fg: [241, 244, 250, 255], dim: [127, 141, 164, 255], track: [150, 165, 190, 150], arc: [255, 28, 52, 255],
         glow: 0, stripe: false,
-        bar: { low: [0, 150, 224], mid: [40, 92, 200], high: [226, 39, 46], midAt: 'shift' },
-        rev: { from: [0, 150, 224], to: [0, 150, 224] },
-        bg: [0, 0, 0, 255], panel: [14, 17, 23, 255], line: [46, 56, 72, 255], head: [0, 150, 224, 255],
-        ink: [12, 12, 14, 255], accent: [0, 150, 224, 255], well: [0, 0, 0, 255],
-        bar1: [0, 150, 224, 255], bar2: [40, 92, 200, 255], warn: [226, 39, 46, 255],
+        bar: { low: [255, 28, 52], mid: [255, 28, 52], high: [255, 42, 42], midAt: 'shift' },
+        rev: { from: [255, 28, 52], to: [255, 28, 52] },
+        bg: [0, 0, 0, 255], panel: [0, 0, 0, 255], line: [42, 127, 196, 255], head: [226, 228, 232, 255],
+        ink: [12, 12, 14, 255], accent: [255, 28, 52, 255], well: [0, 0, 0, 255],
+        song: [40, 167, 201, 255], gearHi: [195, 210, 230, 255], gearLo: [111, 139, 171, 255], none: [0, 0, 0, 0],
     },
     // Ribbon (layout ribbon.json, Nov 13 2026): calm and premium. One ribbon of light under the hood line fills with the
     // revs (cool white, warming to amber, red at the top), a huge thin speed, thin side columns. Extra roles: gear (the

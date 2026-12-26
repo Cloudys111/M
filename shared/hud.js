@@ -144,6 +144,9 @@
  *             so the line passes under the camera. A theme with "bulbs": true draws a string of Christmas bulbs instead.
  *             Its numbers are text widgets toggled by the virtual setting "ribScale" (thousands on the scale, "c" added
  *             while the camera dip is on: "7", "7c").
+ *   mpbar     effect layer (shaders.js mpbar): the live part of the M+ theme's rpm bar (0..8000); also starts its upshift flash, the shake
+ *             (not for widgets with "still": true or in the strip row) and the slide of the widget called "gear"
+ *   mpgauge   effect layer (shaders.js mpgauge): the M+ theme's oil temperature and fuel bars
  *   deco      effect layer (shaders.js deco): the Ribbon theme's whole backdrop: role "bg" over the panel, a rounded frame
  *             "pill" [x, y, w, h] (role "accent") round the gear, and the theme's holiday art ("deco": 1 snow, 2 unused,
  *             3 Fourth of July, 4 New Year, 5 Thanksgiving; colours "decoColors" [3 rgb]) kept out of "keep" [[x0, y0, x1,
@@ -2283,7 +2286,12 @@ class HudApp {
         else if (w.type === 'garland') { x.tw = new Garland.Twinkle(w); this._blit(x, null, Garland.paint(w, x.tw.lvl, null)); }
         else if (w.type === 'icon') this._blit(x, null, paintIcon(w.icon, w.w, w.h, color(t, w.color || 'fg')));
         else if (w.type === 'art') this._blit(x, null, w.png ? decodePng(w.png) : Buffer.from(String(w.rgba || ''), 'base64'));
-        else if (w.type === 'sdash' || w.type === 'sband') {
+        else if (w.type === 'mpbar' || w.type === 'mpgauge') {
+            // M+: the live part of the rpm bar, and the oil and fuel bars; all the rest of the theme is one baked picture
+            c.uniform(ref, 'u_lsize', [w.w, w.h]);
+            c.uniform(ref, 'u_org', [w.x, w.y]);
+            if (w.type === 'mpbar') { c.uniform(ref, 'u_fx', [-1, 0, 0]); c.uniform(ref, 'u_flash', [0]); }
+        } else if (w.type === 'sdash' || w.type === 'sband') {
             // Sport split: sband is sdash for the rectangle x, y, w, h of the screen "full" (default 1920 x 660)
             if (w.type === 'sband') { c.uniform(ref, 'u_lsize', [w.w, w.h]); c.uniform(ref, 'u_org', [w.x, w.y]); }
             if (w.fx) c.set(ref, { visible: false });
@@ -2775,6 +2783,56 @@ class HudApp {
         if (!isNum(this.rpmShown) || Math.abs(this.rpmF - this.rpmShown) >= 40) this.rpmShown = Math.max(0, Math.round(this.rpmF / 50) * 50);
     }
 
+    /**
+     * M+ (layout mplus.json): the rpm bar's fill, and an upshift. How hard the upshift was comes from the last 0.8 s before it: the
+     * highest revs, and how hard the car was pulling (the forward g, and the engine's torque when the car sends it), so a calm or Eco upshift
+     * shakes nothing. The shake and the gear number's slide only move layers, which redraws none of them.
+     */
+    _mpBar(x, now, force) {
+        const d = this.car.data(), S = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+        const test = this._testRpm(now), raw = isNum(test) ? test : d.rpm;
+        const dt = x.mT ? Math.min(200, now - x.mT) : 0;
+        x.mT = now;
+        x.mR = isNum(raw) ? (isNum(x.mR) ? x.mR + (raw - x.mR) * (1 - Math.exp(-dt / 32)) : raw) : 0;
+        x.mG = Math.max(x.mR, (x.mG || 0) - 5.2 * dt);
+        const at = (r) => Math.round(Math.min(1, Math.max(0, 0.018 + r / 8000 * 0.968)) * 480) / 480;   // whole pixels of the bar
+        // the last 0.8 s: [time, rpm, forward g, torque %]
+        const h = x.mH || (x.mH = []), g = this._raw('gLong'), tq = this._raw('torquePct');
+        h.push([now, isNum(raw) ? raw : 0, isNum(g) ? g : 0, isNum(tq) ? tq : -1]);
+        while (h.length && now - h[0][0] > 800) h.shift();
+        const gear = isNum(d.gear) && d.gear > 0 && (d.stage === 'D' || !d.stage) ? d.gear : null;
+        if (gear !== null && isNum(x.mP) && gear !== x.mP) {
+            const top = (i) => h.reduce((a, e) => Math.max(a, e[i]), -1), r = Math.min(1, Math.max(0, (top(1) - 3000) / 4000)), pull = top(2), push = top(3);
+            x.mDir = gear > x.mP ? 1 : -1;
+            const gate = x.mDir < 0 ? 0 : push < 0 ? S(0.22, 0.42, pull) : S(45, 85, push) * S(0.12, 0.34, pull);
+            const drive = x.mDir < 0 ? 0 : push < 0 ? S(0.12, 0.34, pull) : S(30, 80, push) * S(0.06, 0.22, pull);
+            x.mU = now; x.mTop = at(top(1)); x.mAmp = 16 * Math.pow(r, 1.3) * gate; x.mPunch = drive * (0.35 + 0.65 * r);
+        }
+        x.mP = gear;
+        const since = x.mU ? (now - x.mU) / 1000 : 99;
+        const put = (k, name, v) => { const key = v.join('|'), o = x.mS || (x.mS = {}); if (!force && o[k] === key) return; o[k] = key; x.c.uniform(x.ref, name, v); };
+        // "Keep the cluster drawing": the bar is sent again every tick, so the GPU's clock is already up when an upshift starts (as Sport)
+        if (this.widgets.has('keep') && x.mS) x.mS.rpm = null;
+        const lo = at(x.mR), hi = at(x.mG);
+        put('rpm', 'u_rpm', [lo, hi - lo > 0.01 ? hi : lo]);
+        put('fx', 'u_fx', since < 0.56 && x.mPunch > 0.08 ? [Math.round(since * 100) / 100, Math.round(x.mPunch * 100) / 100, x.mTop] : [-1, 0, 0]);
+        put('flash', 'u_flash', [this.flash ? 1 : 0]);
+        // the shake (every layer but the black behind it and the bottom row) and the gear number's slide
+        const amp = since < 0.6 ? (x.mAmp || 0) * Math.exp(-since * 6.5) : 0;
+        const dx = amp > 0.5 ? Math.round(Math.sin(since * 1130) * amp) : 0, dy = amp > 0.5 ? Math.round(Math.cos(since * 971) * amp * 0.8) : 0;
+        const sl = since < 0.24 ? Math.pow(1 - since / 0.24, 3) * (18 + 28 * (x.mPunch || 0)) * x.mDir : 0, gx = Math.round(-sl * 0.56), gy = Math.round(sl);
+        const key = dx + ',' + dy + ',' + gx + ',' + gy;
+        if (key === (x.mK || '0,0,0,0')) return;
+        x.mK = key;
+        const still = [], num = this.widgets.get('gear'), of = this._offset();
+        this.widgets.forEach((o) => { if (o.w.stripRow || o.w.keep || o.w.still) still.push(o); });
+        this.placed.forEach((l) => {
+            if (still.some((o) => o.ref === l.ref && o.c === l.c)) return;
+            const isGear = num && num.ref === l.ref && num.c === l.c;
+            l.c.set(l.ref, { x: l.x + of.x + dx + (isGear ? gx : 0), y: l.y + of.y + dy + (isGear ? gy : 0) });
+        });
+    }
+
     _update(x, now, force) {
         const w = x.w;
         // Keep awake: a tiny invisible layer whose colour flips by 1/255 every 40 ms, so the cluster keeps drawing (a test: does a GPU that never idles lag less?)
@@ -2937,6 +2995,14 @@ class HudApp {
             x.last = key;
             x.c.uniform(x.ref, 'u_value', [q]);
             if (w.peak) x.c.uniform(x.ref, 'u_peak', [pk > q ? pk : -1]);
+        } else if (w.type === 'mpbar') this._mpBar(x, now, force);
+        else if (w.type === 'mpgauge') {
+            const o = this._raw('oil'), f = this._raw('fuel'), q = (v) => Math.round(Math.min(1, Math.max(0, v)) * 100) / 100;
+            // the oil scale runs 120..300 F, as its labels
+            const v = [isNum(o) ? q((o * 9 / 5 + 32 - 120) / 180) : 0, isNum(f) ? q(f) : 0], key = v.join('|');
+            if (!force && key === x.last) return;
+            x.last = key;
+            x.c.uniform(x.ref, 'u_val', v);
         } else if (w.type === 'sdash' || w.type === 'sband') {
             // Sport split: the speed rectangle (side L) sends the speed and the fuel, the rev rectangle (side R) the rpm and the oil, both the sparkle
             const sideL = w.side !== 'R', sideR = w.side !== 'L';

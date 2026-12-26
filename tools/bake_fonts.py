@@ -74,6 +74,10 @@ CLUSTER_FONTS = [
     ('s_unit', 'Barlow-Medium.ttf', 24, LOWER + UPPER + DIGITS + '°/-. '),
     ('s_label', 'BarlowSemiCondensed-SemiBold.ttf', 30, UPPER + DIGITS + ' .'),
     ('s_gl', 'Michroma-Regular.ttf', 21, DIGITS + '/', 1),
+    # M+: the big gear, the speed / boost and the lit rpm number, the wide face made heavier
+    ('mp_gear', 'Michroma-Regular.ttf', 126, DIGITS + 'PRNDSM-', 8),
+    ('mp_speed', 'Michroma-Regular.ttf', 60, DIGITS + '.-', 2),
+    ('mp_num', 'Michroma-Regular.ttf', 30, DIGITS, 2),
     # Vector: the music panel's song title and artist (any printable ASCII: a song's text is folded to it, hud.js
     # mediaText), the ring gauges' numbers and labels, the track time
     ('v_title', 'BarlowSemiCondensed-SemiBold.ttf', 38, ''.join(chr(i) for i in range(32, 127))),

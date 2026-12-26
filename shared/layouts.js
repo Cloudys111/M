@@ -48,6 +48,8 @@ const TYPES = {
     revarc: ['center', 'r', 'start', 'sweep'],
     ribbon: ['curve', 'span'],
     deco: [],
+    mpbar: [],
+    mpgauge: [],
     nav: [],
 };
 const CLASSES = ['ambient', 'content', 'overlay', 'alert'];
