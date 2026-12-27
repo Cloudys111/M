@@ -173,7 +173,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ----------------------------------------------------------------------------------------------
-The album cover reader (M+ theme): cover_chunks.js and cover_decode.js are chunks.js and decode.js of
+The album cover reader (M+ theme): cover_chunks.js and cover_decode.js are chunks.js and decode.js, and
+cover_player.js is written after players.js, of
 https://github.com/T3RRORTOAST/afterglow (version 1.0.1), MIT, the same copyright lines and licence text as above.
 jpeg_decoder.js is that repository's copy of jpeg-js 0.4.4 (https://github.com/jpeg-js/jpeg-js), changed there to decode
 in steps; its decoder is Copyright 2011 notmasteryet, Apache License 2.0

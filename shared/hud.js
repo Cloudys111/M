@@ -880,10 +880,15 @@ class HudApp {
         const ms = this.ctx.spec && this.ctx.spec.signals && this.ctx.spec.signals[MEDIA_IF];
         if (ms && ms.coverArt) {
             this.coverLib = require('./cover');
+            const { CoverPlayer } = require('./cover_player');
             this.cover = new this.coverLib.Cover(this.log);
-            extra[MEDIA_IF].coverArt = (v) => this.cover.feed(v);
+            // the music source's own picture file first (cover_player.js), this only while none plays
+            extra[MEDIA_IF].coverArt = (v) => { if (!this.coverPlayer.active()) this.cover.feed(v); };
+            this.coverPlayer = new CoverPlayer(this.ctx.signals, this.log, { cover: (b) => this.cover.file(b), none: () => this.cover.clear() });
         }
         this.car = new Car(this.ctx, ['rpm', 'speed', 'temps', 'accel', 'gear', 'torque'], extra);
+        // asked after every vehicle signal (signals.js sets them up one at a time)
+        if (this.coverPlayer) setTimeout(() => this.coverPlayer.start().catch((e) => this.log.warn('album cover: ' + e)), 4000);
         // "Play demo": this.car becomes the show's stand-in (the car's own data unless the show plays)
         this.demo = new DemoShow(this.car, this._demoHooks(), this.log);
         this.car = this.demo.car;

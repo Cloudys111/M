@@ -429,6 +429,7 @@ function tab(cv, bottom) {
     if (S.gpuProcs === null) { /* the car does not say: no row */ }
     else if (!S.gpuProcs.length) gp.push(['Used by', 'collecting...', DIM]);
     else S.gpuProcs.forEach((e, i) => gp.push([i ? '' : 'Used by', String(e[0]).slice(0, 22) + '  ' + f0(e[1]) + ' %', e[1] > 50 ? WARN : TXT]));
+    if (this.hud && this.hud.coverPlayer) gp.push(['Album cover', this.hud.coverPlayer.status() + (this.hud.cover.img ? ', shown' : ''), this.hud.cover.img ? OK : TXT]);
     let y = stack(CX, y0, lw, 'GPU', gp);
     // the test card
     const tl = S.test ? [['Step ' + (S.test.i + 1) + ' of ' + PHASES.length + ': ' + PHASES[S.test.i][0] + ', ' + Math.max(0, SETTLE + MEASURE - S.test.sec) + ' s', WARN]] : testLines();

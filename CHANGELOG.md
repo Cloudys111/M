@@ -4,6 +4,7 @@ Newest first. Dates are when the build was pushed.
 
 ## Dec 26 2026
 
+- **Cluster Themes 0.21.1:** M+ takes the album cover from the music source's own picture file (Bluetooth, CarPlay, Android Auto, USB); the head unit's media state, used before, didn't give one on an M440i. The Performance page says what the car sent. Not yet checked on a car.
 - **Cluster Themes 0.21.0:** M+ shows the album cover of what is playing, when the car sends one. Light runs up its rpm bar, faster with the revs. Its upshift lights and shake now go by how fast the car gains speed, so they work on cars that don't send the engine torque, and they are stronger. The three small bars by the gear are gone.
 - **Cluster Themes 0.20.0:** a new theme, **M+**, in Dyno's place: the slanted red rpm bar of the newer M cars, with an upshift animation and a shake that follows the revs and how hard the car pulls. Not yet tested on a car.
 

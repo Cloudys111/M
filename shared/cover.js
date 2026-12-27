@@ -1,7 +1,7 @@
 'use strict';
 /**
- * cover.js - the album cover of what is playing (HmiMediaState.coverArt, the head unit's own media state), as pixels for the "cover" widget
- * (hud.js). The pieces are put together by cover_chunks.js and decoded by cover_decode.js + jpeg_decoder.js, all three from T3RRORTOAST/afterglow
+ * cover.js - the album cover of what is playing, as pixels for the "cover" widget (hud.js): the picture file of the music source (file(), from
+ * cover_player.js), or else HmiMediaState.coverArt, the head unit's own media state (feed()). The pieces are put together by cover_chunks.js and decoded by cover_decode.js + jpeg_decoder.js, all three from T3RRORTOAST/afterglow
  * (MIT; the JPEG decoder is jpeg-js, BSD-3-Clause / Apache-2.0: see the app's NOTICE). A cover takes the car's CPU a few tenths of a second, so it is
  * decoded a few ms at a time and the rev bar keeps moving. Plain Node 8.
  */
@@ -16,6 +16,16 @@ const WORK_MS = 4, REST_MS = 16;
 class Cover {
     constructor(log) { this.log = log; this.asm = new CoverAssembler({ maxBytes: 1024 * 1024 }); this.img = null; this.rev = 0; this.at = 0; this.job = 0; this.logged = 0; }
 
+    /** A picture file's bytes; the same picture again changes nothing. */
+    file(bytes) {
+        const sum = crypto.createHash('sha1').update(bytes).digest('hex');
+        if (STAND_IN.indexOf(sum) >= 0 || (sum === this.id && this.img) || sum === this.doing) return;
+        this._decode(sum, bytes);
+    }
+
+    /** The source says: no picture for this song. */
+    clear() { this.job++; this.doing = null; if (this.img) this._set(null); }
+
     /** One coverArt message from the car. */
     feed(v) {
         if (!v || (v.sink !== undefined && v.sink !== 0 && v.sink !== 'FRONT')) return;
@@ -28,10 +38,11 @@ class Cover {
     }
 
     _say(s) { if (this.logged++ < 8) this.log.info('album cover: ' + s); }
-    _set(img, id) { this.img = img; this.id = id; this.at = Date.now(); this.rev++; }
+    _set(img, id) { this.doing = null; this.img = img; this.id = id; this.at = Date.now(); this.rev++; }
 
     _decode(id, bytes) {
         const job = ++this.job, t0 = Date.now();
+        this.doing = id;
         let it;
         const step = () => {
             if (job !== this.job) return;             // a newer cover came
@@ -42,7 +53,7 @@ class Cover {
                 if (!r.done) { setTimeout(step, REST_MS); return; }
                 this._set(r.value, id);
                 this._say(bytes.length + ' bytes, ' + r.value.w + 'x' + r.value.h + ', ' + (Date.now() - t0) + ' ms');
-            } catch (e) { this._say('unreadable (' + (e && e.message) + '), ' + bytes.length + ' bytes'); this._set(null); }
+            } catch (e) { this.bad = true; this._say('unreadable (' + (e && e.message) + '), ' + bytes.length + ' bytes'); this._set(null); }
         };
         try { it = decodeSteps(bytes); } catch (e) { this._say('unreadable (' + e.message + ')'); this._set(null); return; }
         step();
