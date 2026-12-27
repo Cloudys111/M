@@ -2,7 +2,7 @@
   "id": "cluster_themes",
   "title": "Cluster Themes",
   "description": "Redraws the instrument cluster: GT3 race dash, M-style, M view, Vector (with a music panel), Sport, Minimal, Track, Drag, Rally, Retro 80s, Cruise, M+ (the slanted rpm bar of the newer M cars) or Ribbon (with holiday editions), with shift lights, boost, temps, tyres, a G-meter and a 0-60 timer",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "vendor": "custom",
   "loggingId": "OAC1",
   "autostart": true,
@@ -35,7 +35,11 @@
     "smart_temps.js",
     "hud_holiday.js",
     "garland.js",
-    "perf.js"
+    "perf.js",
+    "cover.js",
+    "cover_chunks.js",
+    "cover_decode.js",
+    "jpeg_decoder.js"
   ],
   "signals": {
     "de.bmw.infotainment.vehicle.CDS": {
@@ -84,6 +88,7 @@
       "_instances": "HMI_CID",
       "playerMetadata": "rs",
       "trackProgress": "rs",
+      "coverArt": "rs",
       "_optional": "now playing (title, artist, progress) in the Vector theme's music panel"
     },
     "de.bmw.infotainment.vehicle.TPMS": {

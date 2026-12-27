@@ -146,6 +146,8 @@
  *             while the camera dip is on: "7", "7c").
  *   mpbar     effect layer (shaders.js mpbar): the live part of the M+ theme's rpm bar (0..8000); also starts its upshift flash, the shake
  *             (not for widgets with "still": true or in the strip row) and the slide of the widget called "gear"
+ *   mprail    effect layer (shaders.js mprail), called "rail": the light an M+ upshift sends along the bottom lines; still otherwise
+ *   cover     image layer: the album cover of what plays (cover.js), "radius" px corners
  *   mpgauge   effect layer (shaders.js mpgauge): the M+ theme's oil temperature and fuel bars
  *   deco      effect layer (shaders.js deco): the Ribbon theme's whole backdrop: role "bg" over the panel, a rounded frame
  *             "pill" [x, y, w, h] (role "accent") round the gear, and the theme's holiday art ("deco": 1 snow, 2 unused,
@@ -331,7 +333,7 @@ function decodePng(b64) {
     return out;
 }
 
-const IMAGE_TYPES = { text: true, scale: true, stripe: true, badge: true, gridlabels: true, icon: true, art: true, swatchimg: true, nav: true, garland: true };
+const IMAGE_TYPES = { text: true, scale: true, stripe: true, badge: true, gridlabels: true, icon: true, art: true, cover: true, swatchimg: true, nav: true, garland: true };
 const STATUS_ASK_MS = 2000;      // after a rebuild: ask cluster-render for its own status text
 // an image layer is "stalled" until its first pixels reach cluster-render, which after a rebuild takes a second or two
 // through the upload budget: normal. Only one still stalled this long is logged as a problem (and its recovery)
@@ -874,6 +876,13 @@ class HudApp {
             playerMetadata: (v) => this._mediaFeed('meta', v),
             trackProgress: (v) => this._mediaFeed('progress', v),
         };
+        // the album cover (cover.js), only in an app whose app.json asks the car for it (Cluster Themes)
+        const ms = this.ctx.spec && this.ctx.spec.signals && this.ctx.spec.signals[MEDIA_IF];
+        if (ms && ms.coverArt) {
+            this.coverLib = require('./cover');
+            this.cover = new this.coverLib.Cover(this.log);
+            extra[MEDIA_IF].coverArt = (v) => this.cover.feed(v);
+        }
         this.car = new Car(this.ctx, ['rpm', 'speed', 'temps', 'accel', 'gear', 'torque'], extra);
         // "Play demo": this.car becomes the show's stand-in (the car's own data unless the show plays)
         this.demo = new DemoShow(this.car, this._demoHooks(), this.log);
@@ -2286,11 +2295,13 @@ class HudApp {
         else if (w.type === 'garland') { x.tw = new Garland.Twinkle(w); this._blit(x, null, Garland.paint(w, x.tw.lvl, null)); }
         else if (w.type === 'icon') this._blit(x, null, paintIcon(w.icon, w.w, w.h, color(t, w.color || 'fg')));
         else if (w.type === 'art') this._blit(x, null, w.png ? decodePng(w.png) : Buffer.from(String(w.rgba || ''), 'base64'));
-        else if (w.type === 'mpbar' || w.type === 'mpgauge') {
+        else if (w.type === 'cover') { /* painted by _update */ }
+        else if (w.type === 'mpbar' || w.type === 'mpgauge' || w.type === 'mprail') {
             // M+: the live part of the rpm bar, and the oil and fuel bars; all the rest of the theme is one baked picture
             c.uniform(ref, 'u_lsize', [w.w, w.h]);
             c.uniform(ref, 'u_org', [w.x, w.y]);
-            if (w.type === 'mpbar') { c.uniform(ref, 'u_fx', [-1, 0, 0]); c.uniform(ref, 'u_flash', [0]); }
+            if (w.type === 'mpbar') { c.uniform(ref, 'u_fx', [-1, 0, 0]); c.uniform(ref, 'u_flash', [0]); c.uniform(ref, 'u_flow', [0, 0]); }
+            if (w.type === 'mprail') c.uniform(ref, 'u_fx', [-1, 0]);
         } else if (w.type === 'sdash' || w.type === 'sband') {
             // Sport split: sband is sdash for the rectangle x, y, w, h of the screen "full" (default 1920 x 660)
             if (w.type === 'sband') { c.uniform(ref, 'u_lsize', [w.w, w.h]); c.uniform(ref, 'u_org', [w.x, w.y]); }
@@ -2687,6 +2698,10 @@ class HudApp {
             const lines = [[mediaText(v.firstLineText), type(v.firstLineType)], [mediaText(v.secondLineText), type(v.secondLineType)]];
             let title = '', artist = '';
             lines.forEach(([t, k]) => { if (!t) return; if (k === 'TITLE' && !title) title = t; else if (k === 'ARTIST' && !artist) artist = t; });
+            if (!title && v.threeRowText) {
+                const taken = lines.map((l) => l[0]).filter(Boolean);
+                title = String(v.threeRowText).split(/[\r\n]+/).map(mediaText).filter((t) => t && taken.indexOf(t) < 0)[0] || '';
+            }
             if (!title) title = (lines.find(([t, k]) => t && k !== 'ARTIST' && t !== artist) || [''])[0];
             if (!artist) artist = (lines.find(([t]) => t && t !== title) || [''])[0];
             if (!title && v.threeRowText) {
@@ -2784,9 +2799,8 @@ class HudApp {
     }
 
     /**
-     * M+ (layout mplus.json): the rpm bar's fill, and an upshift. How hard the upshift was comes from the last 0.8 s before it: the
-     * highest revs, and how hard the car was pulling (the forward g, and the engine's torque when the car sends it), so a calm or Eco upshift
-     * shakes nothing. The shake and the gear number's slide only move layers, which redraws none of them.
+     * M+ (layout mplus.json): the rpm bar's fill, and an upshift. How hard the upshift was comes from the last moments before it: the
+     * highest revs, and how hard the car was gaining speed, so a calm or Eco upshift shakes nothing. The shake and the gear number's slide only move layers, which redraws none of them.
      */
     _mpBar(x, now, force) {
         const d = this.car.data(), S = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -2796,40 +2810,68 @@ class HudApp {
         x.mR = isNum(raw) ? (isNum(x.mR) ? x.mR + (raw - x.mR) * (1 - Math.exp(-dt / 32)) : raw) : 0;
         x.mG = Math.max(x.mR, (x.mG || 0) - 5.2 * dt);
         const at = (r) => Math.round(Math.min(1, Math.max(0, 0.018 + r / 8000 * 0.968)) * 480) / 480;   // whole pixels of the bar
-        // the last 0.8 s: [time, rpm, forward g, torque %]
-        const h = x.mH || (x.mH = []), g = this._raw('gLong'), tq = this._raw('torquePct');
-        h.push([now, isNum(raw) ? raw : 0, isNum(g) ? g : 0, isNum(tq) ? tq : -1]);
-        while (h.length && now - h[0][0] > 800) h.shift();
-        const gear = isNum(d.gear) && d.gear > 0 && (d.stage === 'D' || !d.stage) ? d.gear : null;
+        // the last 1.4 s: [time, rpm, forward g, km/h]. How hard the car pulls is worked out from its speed (the gain over half a second), which
+        // every car sends; the g signal counts too when it says more. (0.20.0 needed the engine's torque as well: a car that sends 0 there never shook.)
+        const h = x.mH || (x.mH = []), g = this._raw('gLong');
+        h.push([now, isNum(raw) ? raw : 0, isNum(g) ? g : 0, isNum(d.speed) ? d.speed : 0]);
+        while (h.length && now - h[0][0] > 1400) h.shift();
+        // between two gears some cars say none for a moment: the last one is kept for 1.5 s, or that upshift would be missed
+        let gear = isNum(d.gear) && d.gear > 0 && (d.stage === 'D' || !d.stage) ? d.gear : null;
+        if (gear !== null) x.mPT = now; else if (isNum(x.mP) && now - (x.mPT || 0) < 1500) gear = x.mP;
         if (gear !== null && isNum(x.mP) && gear !== x.mP) {
-            const top = (i) => h.reduce((a, e) => Math.max(a, e[i]), -1), r = Math.min(1, Math.max(0, (top(1) - 3000) / 4000)), pull = top(2), push = top(3);
+            let top = 0, pull = 0;
+            for (let i = 0, j = 0; i < h.length; i++) {
+                if (now - h[i][0] < 800) { top = Math.max(top, h[i][1]); pull = Math.max(pull, h[i][2]); }
+                while (h[i][0] - h[j][0] > 520) j++;
+                const ms = h[i][0] - h[j][0];
+                if (ms >= 440) pull = Math.max(pull, (h[i][3] - h[j][3]) / 3.6 / (ms / 1000) / 9.81);
+            }
             x.mDir = gear > x.mP ? 1 : -1;
-            const gate = x.mDir < 0 ? 0 : push < 0 ? S(0.22, 0.42, pull) : S(45, 85, push) * S(0.12, 0.34, pull);
-            const drive = x.mDir < 0 ? 0 : push < 0 ? S(0.12, 0.34, pull) : S(30, 80, push) * S(0.06, 0.22, pull);
-            x.mU = now; x.mTop = at(top(1)); x.mAmp = 16 * Math.pow(r, 1.3) * gate; x.mPunch = drive * (0.35 + 0.65 * r);
+            const up = x.mDir > 0, eco = this.driveMode === 'eco', r = Math.min(1, Math.max(0, (top - 2200) / 4600));
+            // the shake: how high the revs were, times how hard it pulls (nothing under about 0.16 g, all of it from 0.38 g), never in Eco
+            x.mAmp = up && !eco ? 24 * Math.pow(r, 1.4) * S(0.16, 0.38, pull) : 0;
+            // the lights: every upshift under power shows them a little, a hard one fully
+            x.mPunch = up && !eco && pull > 0.03 ? Math.max(0.32 + 0.2 * r, S(0.08, 0.28, pull) * (0.45 + 0.55 * r)) : 0;
+            x.mU = now; x.mTop = at(top);
+            if (up && (x.mLog = (x.mLog || 0) + 1) <= 40) this.log.info('M+ upshift ' + x.mP + ' > ' + gear + ': ' + Math.round(top) + ' rpm, ' + pull.toFixed(2) + ' g, shake ' + x.mAmp.toFixed(1) + ' px, lights ' + Math.round(x.mPunch * 100) + ' %');
         }
         x.mP = gear;
+        // the light bands on the fill: still at idle, faster with the revs, brighter while they climb
+        const rn = Math.min(1, Math.max(0, (x.mR - 1100) / 5700)), climb = dt > 0 ? Math.max(0, (x.mR - (x.mRl || 0)) / dt) : 0;
+        x.mRl = x.mR;
+        x.mC = (x.mC || 0) + (Math.min(1, climb / 2.5) - (x.mC || 0)) * Math.min(1, dt / 180);
+        x.mF = ((x.mF || 0) + dt / 1000 * (0.5 + 3.5 * rn)) % 1;
         const since = x.mU ? (now - x.mU) / 1000 : 99;
         const put = (k, name, v) => { const key = v.join('|'), o = x.mS || (x.mS = {}); if (!force && o[k] === key) return; o[k] = key; x.c.uniform(x.ref, name, v); };
         // "Keep the cluster drawing": the bar is sent again every tick, so the GPU's clock is already up when an upshift starts (as Sport)
         if (this.widgets.has('keep') && x.mS) x.mS.rpm = null;
         const lo = at(x.mR), hi = at(x.mG);
         put('rpm', 'u_rpm', [lo, hi - lo > 0.01 ? hi : lo]);
-        put('fx', 'u_fx', since < 0.56 && x.mPunch > 0.08 ? [Math.round(since * 100) / 100, Math.round(x.mPunch * 100) / 100, x.mTop] : [-1, 0, 0]);
+        const glow = Math.round((rn > 0 ? 0.16 + 0.34 * rn + 0.40 * x.mC : 0) * 50) / 50;
+        put('flow', 'u_flow', glow > 0 ? [Math.round(x.mF * 100) / 100, glow] : [0, 0]);
+        put('fx', 'u_fx', since < 0.72 && x.mPunch > 0.08 ? [Math.round(since * 100) / 100, Math.round(x.mPunch * 100) / 100, x.mTop] : [-1, 0, 0]);
         put('flash', 'u_flash', [this.flash ? 1 : 0]);
-        // the shake (every layer but the black behind it and the bottom row) and the gear number's slide
-        const amp = since < 0.6 ? (x.mAmp || 0) * Math.exp(-since * 6.5) : 0;
+        const rail = this.widgets.get('rail');
+        if (rail) {
+            const rv = since < 0.64 && x.mPunch > 0.08 ? [Math.round(since * 100) / 100, Math.round(x.mPunch * 100) / 100] : [-1, 0], rk = rv.join('|');
+            if (rk !== rail.last) { rail.last = rk; rail.c.uniform(rail.ref, 'u_fx', rv); }
+        }
+        // the shake (every layer but the black behind it and the bottom row), the gear number's slide and its pop (it starts bigger)
+        const amp = since < 0.8 ? (x.mAmp || 0) * Math.exp(-since * 4.5) : 0;
         const dx = amp > 0.5 ? Math.round(Math.sin(since * 1130) * amp) : 0, dy = amp > 0.5 ? Math.round(Math.cos(since * 971) * amp * 0.8) : 0;
         const sl = since < 0.24 ? Math.pow(1 - since / 0.24, 3) * (18 + 28 * (x.mPunch || 0)) * x.mDir : 0, gx = Math.round(-sl * 0.56), gy = Math.round(sl);
-        const key = dx + ',' + dy + ',' + gx + ',' + gy;
-        if (key === (x.mK || '0,0,0,0')) return;
+        const pop = since < 0.32 && x.mDir > 0 ? Math.round((1 + Math.pow(1 - since / 0.32, 2) * (0.10 + 0.45 * (x.mPunch || 0))) * 100) / 100 : 1;
+        const key = dx + ',' + dy + ',' + gx + ',' + gy + ',' + pop;
+        if (key === (x.mK || '0,0,0,0,1')) return;
         x.mK = key;
         const still = [], num = this.widgets.get('gear'), of = this._offset();
         this.widgets.forEach((o) => { if (o.w.stripRow || o.w.keep || o.w.still) still.push(o); });
         this.placed.forEach((l) => {
             if (still.some((o) => o.ref === l.ref && o.c === l.c)) return;
             const isGear = num && num.ref === l.ref && num.c === l.c;
-            l.c.set(l.ref, { x: l.x + of.x + dx + (isGear ? gx : 0), y: l.y + of.y + dy + (isGear ? gy : 0) });
+            const to = { x: l.x + of.x + dx + (isGear ? gx : 0), y: l.y + of.y + dy + (isGear ? gy : 0) };
+            if (isGear) { to.sx = pop; to.sy = pop; to.px = l.w * 0.75; to.py = l.h * 0.5; }
+            l.c.set(l.ref, to);
         });
     }
 
@@ -2995,7 +3037,14 @@ class HudApp {
             x.last = key;
             x.c.uniform(x.ref, 'u_value', [q]);
             if (w.peak) x.c.uniform(x.ref, 'u_peak', [pk > q ? pk : -1]);
-        } else if (w.type === 'mpbar') this._mpBar(x, now, force);
+        } else if (w.type === 'cover') {
+            // the album cover, a dark tile with a note while the car has none, nothing while nothing plays
+            const on = this._mediaOn() && !!this.coverLib, key = on ? 'c' + this.cover.rev : 'off';
+            if (key === x.last) return;
+            x.last = key;
+            this._blit(x, null, on ? this.coverLib.paint(this.cover.img, w.w, w.h, w.radius || 0) : Buffer.alloc(w.w * w.h * 4));
+        } else if (w.type === 'mprail') return;      // sent by _mpBar
+        else if (w.type === 'mpbar') this._mpBar(x, now, force);
         else if (w.type === 'mpgauge') {
             const o = this._raw('oil'), f = this._raw('fuel'), q = (v) => Math.round(Math.min(1, Math.max(0, v)) * 100) / 100;
             // the oil scale runs 120..300 F, as its labels

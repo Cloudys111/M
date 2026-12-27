@@ -110,7 +110,7 @@ Calm and quiet for the highway: the speed in soft white, the gear beside it, and
 
 ### M+
 
-After the Sport view of the newer curved-display M cars, fitted to the 1920x720 cluster: a slanted red rpm bar with a white line at the revs and the nearest number lit, a big gear with its programme letter, the speed, oil temperature and fuel bars, boost and what is playing. An upshift flashes the bar, shoots a line off its top and slides the gear in; the picture shakes by how high the revs were and how hard the car was pulling, so a calm or Eco upshift doesn't shake. Everything that never moves is one picture, so little is redrawn. The temperature labels are in Fahrenheit.
+After the Sport view of the newer curved-display M cars, fitted to the 1920x720 cluster: a slanted red rpm bar with a white line at the revs and the nearest number lit, a big gear with its programme letter, the speed, oil temperature and fuel bars, boost and what is playing with its album cover. Light runs up the bar with the revs. An upshift flashes the bar, shoots a line off its top and slides the gear in; the picture shakes by how high the revs were and how hard the car was pulling, so a calm or Eco upshift doesn't shake. Everything that never moves is one picture, so little is redrawn. The temperature labels are in Fahrenheit.
 
 <p align="center"><img src="../../docs/images/cluster-mplus.png" width="900" alt="M+ theme"></p>
 

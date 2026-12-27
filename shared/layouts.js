@@ -49,6 +49,8 @@ const TYPES = {
     ribbon: ['curve', 'span'],
     deco: [],
     mpbar: [],
+    mprail: [],
+    cover: [],
     mpgauge: [],
     nav: [],
 };

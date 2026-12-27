@@ -2340,7 +2340,7 @@ void main() {
 
 // M+ (layout mplus.json, Dec 2026): the live part of the rpm bar. Everything that never moves (the bar's frame, marks, numbers, the panel, the
 // gauge labels) is one baked picture under this layer, so this shader only draws the red fill, its white line, the trail the fill leaves when the
-// revs drop and the upshift: a flash up the bar and a white line with red slices that shoot off its top. The layer is u_lsize px big and sits at
+// revs drop, light bands running up the fill (u_flow) and the upshift: a flash up the bar and a white line with red slices that shoot off its top. The layer is u_lsize px big and sits at
 // u_org on the 1920x660 screen. u_rpm: fill and trail, 0..1 of the scale. u_fx: seconds since the upshift (below 0: none), its strength 0..1, the
 // fill at the shift. u_flash: 1 on the redline blink. v_uv (0,0) is the top-left.
 const MPBAR = `precision highp float;
@@ -2350,6 +2350,7 @@ uniform vec2 u_org;
 uniform vec2 u_rpm;
 uniform vec3 u_fx;
 uniform float u_flash;
+uniform vec2 u_flow;
 
 void main() {
     vec2 p = v_uv * u_lsize + u_org;
@@ -2360,12 +2361,17 @@ void main() {
     float inBar = clamp((1.0 - t) * 480.0 + 0.5, 0.0, 1.0);
     if (t < u_rpm.x) {
         c = vec4(mix(vec3(0.83, 0.02, 0.12), vec3(1.0, 0.08, 0.19), t / max(u_rpm.x, 0.01)) + 0.30 * u_flash, 1.0);
+        // the fill moves: slanted light bands run up it, faster and brighter as the revs climb (u_flow: their place, their strength)
+        float b = fract(t * 7.0 - u * 0.0035 - u_flow.x);
+        float near = smoothstep(u_rpm.x - 0.30, u_rpm.x, t);
+        c.rgb += vec3(1.0, 0.42, 0.36) * u_flow.y * (0.25 + 0.75 * near) * smoothstep(0.55, 0.95, b) * (1.0 - smoothstep(0.95, 1.0, b));
+        c.rgb += vec3(0.9, 0.36, 0.30) * u_flow.y * 0.6 * near * near;
         // the yellow and red marks along the right edge stay readable on the fill
         if (t > 0.78 && u > 106.0 && u < 116.0) c.a = 0.0;
     } else if (t < u_rpm.y) c = vec4(1.0, 0.09, 0.19, mix(0.75, 0.10, (t - u_rpm.x) / max(u_rpm.y - u_rpm.x, 0.001)));
     if (u_fx.x >= 0.0) {
-        float hot = u_fx.y * max(0.0, 1.0 - u_fx.x / 0.30);
-        float w = hot * smoothstep(0.1, 1.0, t);
+        float hot = u_fx.y * max(0.0, 1.0 - u_fx.x / 0.40);
+        float w = hot * smoothstep(-0.1, 0.9, t);
         c.rgb = mix(c.rgb, vec3(1.0, 0.93, 0.92), w);
         c.a = max(c.a, w * 0.9);
     }
@@ -2374,15 +2380,39 @@ void main() {
     c = mix(c, vec4(1.0), line);
     if (u_fx.x >= 0.0) {
         for (int i = 0; i < 4; i++) {
-            float n = float(i), k = clamp((u_fx.x - n * 0.035) / 0.42, 0.0, 1.0), o = 1.0 - k;
+            float n = float(i), k = clamp((u_fx.x - n * 0.045) / 0.55, 0.0, 1.0), o = 1.0 - k;
             float at = u_fx.z + (1.0 - o * o * o) * (0.20 + 0.16 * u_fx.y) - n * 0.014;
-            float a = k > 0.0 && k < 1.0 ? o * u_fx.y * clamp((i == 0 ? 2.5 : 5.0) - abs(t - at) * 480.0, 0.0, 1.0) * (i == 0 ? 1.0 : 0.75) : 0.0;
+            float a = k > 0.0 && k < 1.0 ? o * u_fx.y * clamp((i == 0 ? 3.5 : 7.0) - abs(t - at) * 480.0, 0.0, 1.0) * (i == 0 ? 1.0 : 0.75) : 0.0;
             vec3 col = i == 0 ? vec3(1.0) : vec3(1.0, 0.25, 0.32);
             c.rgb = mix(c.rgb, col, a);
             c.a = max(c.a, a);
         }
     }
     gl_FragColor = vec4(c.rgb, c.a * side);
+}
+`;
+// M+: an upshift's light running from the foot of the rpm bar along the red rail, then lighting the blue corner (u_fx: seconds, strength)
+const MPRAIL = `precision highp float;
+varying vec2 v_uv;
+uniform vec2 u_lsize;
+uniform vec2 u_org;
+uniform vec2 u_fx;
+
+void main() {
+    if (u_fx.x < 0.0) { gl_FragColor = vec4(0.0); return; }
+    vec2 p = v_uv * u_lsize + u_org;
+    float k = clamp(u_fx.x / 0.42, 0.0, 1.0), head = mix(1154.0, 640.0, 1.0 - (1.0 - k) * (1.0 - k));
+    float run = smoothstep(head - 14.0, head, p.x) * (1.0 - smoothstep(head, head + 230.0, p.x)) * (1.0 - smoothstep(0.42, 0.56, u_fx.x));
+    float red = step(846.0, p.x) * step(p.x, 1156.0), dr = abs(p.y - 619.0);
+    float a = red * run * (clamp(3.5 - dr, 0.0, 1.0) + 0.45 * exp(-dr * 0.16));
+    // the blue corner: its slanted piece, its line and the short one under it
+    float d = 99.0;
+    if (p.x > 690.0 && p.x < 782.0) d = abs(p.y - 614.0);
+    else if (p.x > 668.0 && p.x <= 690.0) d = abs(p.y - 586.0 - (p.x - 668.0) * 1.273) * 0.62;
+    if (p.x > 704.0 && p.x < 764.0) d = min(d, abs(p.y - 629.0));
+    float on = smoothstep(0.20, 0.30, u_fx.x) * (1.0 - smoothstep(0.32, 0.60, u_fx.x));
+    float b = on * (clamp(3.5 - d, 0.0, 1.0) + 0.4 * exp(-d * 0.2) * step(d, 90.0));
+    gl_FragColor = vec4(mix(vec3(1.0, 0.80, 0.80), vec3(0.62, 0.88, 1.0), step(p.x, 800.0)), clamp((a + b) * u_fx.y, 0.0, 1.0));
 }
 `;
 // M+: the oil temperature and fuel bars (u_val: each 0..1), the labels are in the baked picture
@@ -2404,5 +2434,5 @@ void main() {
 }
 `;
 
-module.exports = { shiftbar: SHIFTBAR, arc: ARC, revbar: REVBAR, lights: LIGHTS, fill: FILL, box: BOX, grid: GRID, segbar: SEGBAR, mdash: MDASH, mtach: MTACH, sdash: SDASH, sband: SBAND, boxes: BOXES, atext: ATEXT, meter: METER, gmeter: GMETER, revarc: REVARC, tiles: TILES, ribbon: RIBBON, deco: DECO, mview: MVIEW, vdash: VDASH, rglass: RGLASS, aview: AVIEW, mpbar: MPBAR, mpgauge: MPGAUGE };
+module.exports = { shiftbar: SHIFTBAR, arc: ARC, revbar: REVBAR, lights: LIGHTS, fill: FILL, box: BOX, grid: GRID, segbar: SEGBAR, mdash: MDASH, mtach: MTACH, sdash: SDASH, sband: SBAND, boxes: BOXES, atext: ATEXT, meter: METER, gmeter: GMETER, revarc: REVARC, tiles: TILES, ribbon: RIBBON, deco: DECO, mview: MVIEW, vdash: VDASH, rglass: RGLASS, aview: AVIEW, mpbar: MPBAR, mprail: MPRAIL, mpgauge: MPGAUGE };
 

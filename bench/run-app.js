@@ -84,7 +84,7 @@ function press(key, value) {
 // manual signals as raw SOME/IP values (a copy of kit/runtime/car.js SCALE; FES boost from hud.js)
 const SCALE = { rpm: [0.25, 0], speed: [0.015625, 0], accel: [0.002, -65], temp: [1, -48], torque: [0.5, -1023.5], boost: [0.01, 0] };
 const raw = (k, v) => Math.round((v - SCALE[k][1]) / SCALE[k][0]);
-let mode = 'demo', manual = {}, drive = null;
+let mode = 'demo', manual = {}, drive = null, coverSent = null;
 // the drive mode buttons, sent once a second as the car does on change (wire numbers: 1 Sport, 4 Comfort, 7 Eco Pro)
 setInterval(() => { if (drive !== null) hu.feed('de.bmw.infotainment.drivingexcitement.FES', 'statusFESVehicleDynamicSwitchHMI', { actualValueModeDrivingExperience: drive }); }, 1000);
 setInterval(() => {
@@ -113,6 +113,12 @@ setInterval(() => {
     // mediaElapsed / mediaTotal in seconds, sent as ms
     if (typeof manual.mediaTitle === 'string') {
         const MS = 'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState';
+        // `mediaCover`: a JPEG or PNG file's path, sent in two pieces as the head unit does (coverArt), once per path
+        if (manual.mediaCover && manual.mediaCover !== coverSent) {
+            coverSent = manual.mediaCover;
+            const b = require('fs').readFileSync(coverSent), half = b.length >> 1;
+            [[half, b.length], [0, half]].forEach((p) => hu.feed(MS, 'coverArt', { sink: 'FRONT', menuEntry: 1, trackId: 7, coverArtId: b.length, totalSize: b.length, offset: p[0], coverArt: b.slice(p[0], p[1]) }));
+        }
         hu.feed(MS, 'playerMetadata', { sink: 'FRONT', menuEntry: 1, trackId: 7, uiType: 'TWO_LINES', firstLineText: manual.mediaTitle,
             firstLineType: 'TITLE', secondLineText: String(manual.mediaArtist || ''), secondLineType: 'ARTIST', threeRowText: '' });
         hu.feed(MS, 'trackProgress', { sink: 'FRONT', menuEntry: 1, trackId: 7, elapsed: Math.round(num('mediaElapsed', 0) * 1000),
