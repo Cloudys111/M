@@ -61,7 +61,7 @@ class Pulls {
         const r = {
             at: t, gear: Number(gear) || null, from: Math.round(pts[0].rpm), to: Math.round(maxRpm), key: p.key, title: p.title,
             hp: hp && Math.round(hp.v), hpRpm: hp && hp.rpm, tq: tq && Math.round(tq.v), tqRpm: tq && tq.rpm, boost: bo && bo.v, boostRpm: bo && bo.rpm,
-            tgt: max(col('tgt', up)), iat: max(col('iat')), retard: max(col('retard').map(Math.abs)), baro: median(col('baro')),
+            tgt: max(col('tgt', up)), iat: max(col('iat')), retard: max(col('retard').map(Math.abs)), baro: median(col('baro')), out: median(col('out')),
             fullBoost: pts.filter(up).length >= 7, fullPower: maxRpm > 5200 && (Number(gear) || 3) >= 2,
         };
         // the steady part above 3,000 rpm: wanted against got
@@ -103,17 +103,23 @@ class Pulls {
     }
 }
 
+/** how much of the usual power this air allows (1 = a mild day at sea level): the pressure and the intake temperature, which
+ *  follows the weather; without an intake reading, what the outside temperature usually leads to */
+function airOf(r) {
+    const t = num(r.iat) ? r.iat : num(r.out) ? r.out + 15 : 35;
+    return Math.max(0.75, Math.min(1, r.baro || 1.013)) * (1 - Math.max(0, Math.min(0.1, (t - 40) * 0.003)));
+}
 /** verdict: 'ok' | 'low' | 'high' | 'watch' | 'short'; head: one line; why: [reasons, best first]; rows: value against window */
 function judge(r, p, history) {
     const why = [], out = { verdict: 'ok', head: '', why, rows: {} };
     // thin or hot air makes less, and that isn't a fault
-    const air = Math.max(0.75, Math.min(1, (r.baro || 1.013) / 1.0)) * (1 - Math.max(0, Math.min(0.1, ((r.iat || 35) - 40) * 0.003)));
+    const air = airOf(r);
     const w = { boost: [p.boost[0], p.boost[1]], tq: [p.tq[0] * air, p.tq[1]], hp: [p.hp[0] * air, p.hp[1]] };
     const cmp = (k, use) => { const v = r[k]; out.rows[k] = !num(v) ? 'none' : !use ? 'na' : v < w[k][0] * 0.99 ? 'low' : v > w[k][1] * 1.03 ? 'high' : 'ok'; return out.rows[k]; };
     const b = cmp('boost', r.fullBoost), tq = cmp('tq', r.fullBoost), hp = cmp('hp', r.fullPower);
     out.want = w;
     // against this car's own normal pulls
-    const own = history.filter((h) => h.key === r.key && h.verdict === 'ok' && h.fullPower && num(h.hp)).slice(0, 12).map((h) => h.hp);
+    const own = history.filter((h) => h.key === r.key && h.verdict === 'ok' && h.fullPower && num(h.hp)).slice(0, 12).map((h) => h.hp / airOf(h) * air);       // (each brought to today's air first)
     out.usual = own.length >= 5 ? Math.round(median(own)) : null;
     const lost = out.usual && r.fullPower && num(r.hp) ? 1 - r.hp / out.usual : 0;
 
@@ -126,7 +132,7 @@ function judge(r, p, history) {
     const isLow = b === 'low' || tq === 'low' || hp === 'low' || lost > 0.08;
     if (isLow) {
         if (num(r.thrMin) && r.thrMin < 0.6) why.push('The engine closed the throttle: traction control or a torque limit');
-        if (num(r.iat) && r.iat > 55) why.push('Hot intake air (' + Math.round(r.iat * 1.8 + 32) + ' °F): let it cool and repeat');
+        if (num(r.iat) && r.iat > 55) why.push('Hot intake air (' + Math.round(r.iat * 1.8 + 32) + ' °F' + (num(r.out) ? ', ' + Math.round(r.out * 1.8 + 32) + ' °F outside): ' + (r.out >= 30 ? 'partly the weather. Repeat on a cooler evening' : 'heat soak, not the weather. Let it cool and repeat') : '): let it cool and repeat'));
         if (!why.length && num(r.tgt) && r.tgt < p.boost[0]) why.push('The tune itself only asked for ' + (r.tgt * PSI).toFixed(1) + ' psi: wrong map loaded, a torque limit, or drive mode not in Sport');
         if (!why.length) why.push('Boost and fuel followed their targets: check that the right map is on the car, or repeat in 3rd gear from 2,500 rpm');
     }
@@ -141,4 +147,4 @@ function judge(r, p, history) {
     } else if (real) { out.verdict = 'watch'; out.head = 'Power is normal, but look at this'; } else out.head = r.fullPower ? 'Normal for this setup' : 'Boost and torque normal';
     return out;
 }
-module.exports = { Pulls, judge };
+module.exports = { Pulls, judge, airOf };

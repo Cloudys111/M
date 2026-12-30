@@ -68,6 +68,8 @@ class Guard {
         Promise.resolve(bg.signals.watch(TPMS, '1', tires, bg.log)).then((w) => {
             this.askTires = () => { if (w && w.proxy && w.available) Object.keys(tires).forEach((f) => w.proxy.getValue(f, 3000).then((v) => tires[f](v)).catch(() => {})); };
         }).catch((e) => bg.log.warn('tires: ' + (e && e.message || e)));
+        // 0.5 degrees C a bit from -40, 255 = no value; sent when it changes
+        extra['de.bmw.infrastructure.EnvironmentalInformation'] = { ExteriorTemperature: (v) => { const r = v && v.temperatureExterior; if (num(r) && r !== 255) S.set('outside', r * 0.5 - 40); } };
         extra[VEH] = { statusNewCurrentUnitsStatusExt: (v) => {
             const x = v && v.unitOfMeasurementAirPressure, n = { 1: 'bar', 2: 'kpa', 3: 'psi' }[x] || (/^(bar|kpa|psi)$/i.test(String(x)) ? String(x).toLowerCase() : null);
             if (n) this.press = n;
@@ -110,7 +112,7 @@ class Guard {
         const g = (k, a) => S.get(k, now, a || 1200), tq = g('torque'), rpm = g('busRpm', 1200);
         s.pull.feed(now, { rpm: rpm !== null ? rpm : g('rpm'), pedal: g('pedal'), gear: c.gear, torque: tq !== null ? tq : g('busTorque'), boost: c.boost(), tgt: c.boostTgt(),
             rail: g('rail'), railT: g('railTgt'), lam: g('lambda'), lamT: g('lambdaTgt'), iat: g('iat', 3000), retard: g('retard'), wg: g('wg'), thr: g('throttle'), baro: g('baro', 120000),
-            ign: IGN.every((k) => g(k) !== null) ? IGN.map((k) => g(k)) : null, speed: g('speed'), g: g('gLong') });
+            ign: IGN.every((k) => g(k) !== null) ? IGN.map((k) => g(k)) : null, speed: g('speed'), g: g('gLong'), out: c.outside() });
         if (!s.traceAt || now - s.traceAt >= 200) {
             s.traceAt = now;
             s.trace.push([now, c.boost(), c.boostTgt()]);

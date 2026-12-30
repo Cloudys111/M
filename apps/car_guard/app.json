@@ -2,7 +2,7 @@
   "id": "car_guard",
   "title": "Car Guard",
   "description": "Watches a tuned B58 while you drive: boost, power, torque, knock, fuel pressure, oil, temperatures, gearbox, tires and fault codes, against what is normal for your fuel, engine tune and gearbox tune. Says what is wrong, why, and what to do. Read only.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "vendor": "custom",
   "loggingId": "OAG7",
   "autostart": true,
@@ -30,6 +30,10 @@
     "de.bmw.infotainment.vehicle.Vehicle": {
       "_optional": "the car's pressure unit, for the tires",
       "statusNewCurrentUnitsStatusExt": "rs"
+    },
+    "de.bmw.infrastructure.EnvironmentalInformation": {
+      "_optional": "the outside temperature",
+      "ExteriorTemperature": "s"
     },
     "de.bmw.infotainment.vehicle.TPMS": {
       "_optional": "tire pressures",

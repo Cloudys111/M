@@ -55,6 +55,8 @@ class Checks {
     baro() { return this.g('baro', 120000) || 1.013; }
     boost() { const a = this.g('boostAbs'); return a === null ? null : a - this.baro(); }
     boostTgt() { const a = this.g('boostTgtAbs'); return a === null ? null : a - this.baro(); }
+    /** outside temperature: sent only when it changes, so an old one still holds */
+    outside() { return this.g('outside', 7200000); }
     volts() { return this.g('volts', SLOW); }
     oilP() { const a = this.g('oilAbs', 5000); return a === null ? null : Math.max(0, a - this.baro()); }
     /** rpm: the car's own signal, else the engine unit's */
@@ -74,6 +76,7 @@ class Checks {
         const pedal = this.g('pedal'), torque = this.g('torque'), busTq = this.g('busTorque', 3000);
         const tq = torque !== null ? torque : busTq, load = num(tq) && tq > 220, wot = num(pedal) && pedal > 88;
         const b = this.boost(), bt = this.boostTgt(), iat = this.g('iat', 5000);
+        const out = this.outside();
         this.loadNow = load || wot;
 
         // ---- temperatures
@@ -84,7 +87,7 @@ class Checks {
             const stop = this.hold('hc3', cool >= 122, 2500), warn = this.hold('hc2', cool >= 115, 4000) || this.hold('hcr', cool >= 108 && rise > 9, 3000);
             this.alert('cool', 'hot-coolant', stop || warn, stop ? 3 : 2, () => ({
                 title: stop ? 'Engine is overheating' : 'Coolant is too hot', detail: 'Coolant ' + u.temp(cool) + (rise > 4 ? ', up ' + Math.round(u.us ? rise * 1.8 : rise) + '° in the last minute' : '') + '. This engine normally runs at ' + u.temp(80) + ' to ' + u.temp(110) + '.',
-                causes: ['Low coolant or a leak', 'Electric water pump or thermostat failing', 'Radiator fan not running or airflow blocked', 'Long hard driving in hot weather'],
+                causes: ['Low coolant or a leak', 'Electric water pump or thermostat failing', 'Radiator fan not running or airflow blocked', out !== null && out < 25 ? 'Not the weather: it is only ' + u.temp(out) + ' outside' : 'Long hard driving in hot weather'],
                 action: stop ? 'Pull over safely and switch the engine off. Do not open the coolant cap while it is hot.' : 'Ease off, heater on full, A/C off. If it keeps climbing, pull over and switch off.' }));
         }
         if (oil !== null) {
@@ -96,8 +99,8 @@ class Checks {
         }
         if (iat !== null) {
             const s2 = this.hold('iat2', load && iat >= 75, 1200), s1 = this.hold('iat1', load && iat >= 60, 2000);
-            this.alert('boost', 'iat', s1 || s2, s2 ? 2 : 1, () => ({ title: 'Intake air is hot', detail: 'Intake air ' + u.temp(iat) + ' under load. Knock gets likely and the engine pulls power.',
-                causes: ['Heat soak: repeated pulls, traffic, hot weather', 'Charge cooler circuit: low coolant or its pump not running'], action: 'Cruise a few minutes before the next pull. If it is this hot on a cool day after normal driving, have the charge cooler pump and coolant checked.' }));
+            this.alert('boost', 'iat', s1 || s2, s2 ? 2 : 1, () => ({ title: 'Intake air is hot', detail: 'Intake air ' + u.temp(iat) + ' under load' + (out !== null ? ', ' + u.temp(out) + ' outside' : '') + '. Knock gets likely and the engine pulls power.',
+                causes: [out !== null && out >= 30 ? 'Hot day: less margin than usual, longer breaks between pulls' : 'Heat soak: repeated pulls or traffic', 'Charge cooler circuit: low coolant or its pump not running'], action: 'Cruise a few minutes before the next pull. If it is this hot on a cool day after normal driving, have the charge cooler pump and coolant checked.' }));
         }
 
         // ---- oil pressure and level
@@ -283,7 +286,7 @@ class Checks {
             const fall = h[0][1] - p, ref = tg !== null ? tg : 2.3, f = p / ref;
             const fast = fall >= 0.3 && f < 0.95, s2 = f < 0.8 || fast, s1 = f < 0.9;
             this.alert('tyre', id, this.hold(id, s1 || s2, 5000), s2 ? 2 : 1, () => ({ title: w[1] + ' tire is ' + (fast ? 'losing air' : 'low'), detail: u.press(p) + (tg !== null ? ', target ' + u.press(tg) : '') + (fast ? '. It lost ' + u.press(fall) + ' in the last minutes.' : '.'),
-                causes: fast ? ['Puncture', 'Valve or bead leak'] : ['Slow leak', 'Cold weather'], action: s2 ? 'Slow down, no hard corners. Check it at the next safe place.' : 'Top it up when the tires are cold, then reset the monitor.' }));
+                causes: fast ? ['Puncture', 'Valve or bead leak'] : ['Slow leak'].concat(this.outside() === null || this.outside() < 12 ? ['Cold weather' + (this.outside() !== null ? ': ' + u.temp(this.outside()) + ' outside. Tires lose about 1 psi per 10 °F' : '')] : []), action: s2 ? 'Slow down, no hard corners. Check it at the next safe place.' : 'Top it up when the tires are cold, then reset the monitor.' }));
         });
     }
     _setup(p) {

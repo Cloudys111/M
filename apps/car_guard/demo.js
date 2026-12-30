@@ -32,7 +32,7 @@ class Demo {
         set('pedal', pull ? 100 : 18); set('throttle', pull ? 96 : 30); set('boostAbs', boost + 1.013); set('boostTgtAbs', tgt + 1.013); set('baro', 1.013);
         set('retard', retard); set('rail', rail); set('railTgt', railT); set('lambda', lam); set('lambdaTgt', pull ? 0.86 : 1); set('iat', iat); set('wg', wg); set('knock', 0); set('load', pull ? 165 : 40);
         for (let i = 1; i <= 6; i++) { set('ign' + i, (pull ? lerp(4, 14, f) : 28) + retard + n(i) * 0.4); set('mis' + i, i === 3 ? this.mis : 0); }
-        set('oilAbs', oilP + 1.013); set('lpfp', m === 'pump' ? 5.4 : 5.8); set('volts', 14.3 + n(9) * 0.1); set('oilLevel', 0.6); set('ethanol', 10); set('octAdapt', m === 'knock' ? 0.3 : 0.04); set('mixAdapt', 1.02);
+        set('oilAbs', oilP + 1.013); set('lpfp', m === 'pump' ? 5.4 : 5.8); set('outside', 29); set('volts', 14.3 + n(9) * 0.1); set('oilLevel', 0.6); set('ethanol', 10); set('octAdapt', m === 'knock' ? 0.3 : 0.04); set('mixAdapt', 1.02);
         set('gearOil', gb); set('eGear', gear); set('busGear', gear); set('egsIn', rpm - 20); set('egsOut', out); set('gLong', pull ? 0.52 - f * 0.17 : 0);
         ['FL', 'FR', 'RL', 'RR'].forEach((w) => { set('p' + w, w === 'RL' ? tyre : 2.4); set('pt' + w, 2.4); });
     }

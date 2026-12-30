@@ -105,7 +105,7 @@ class View {
         const f = (x, d) => (num(x) ? x.toFixed(d) : '--'), go = g('gearOil', 20000), op = c.oilP();
         const right = [
             ['Power (engine)', num(hp) ? Math.round(hp) + ' hp' : '--', 'pull: ' + p.hp.join('-') + ' hp', false], ['Torque', u.tq(tq), 'pull: ' + p.tq.map((x) => Math.round(u.tqN(x))).join('-'), false], ['Engine', num(rpm) ? Math.round(rpm) + ' rpm' : '--', 'gear ' + (c.gear > 0 ? c.gear : '-'), false], ['Timing pulled', num(r) ? Math.abs(r).toFixed(1) + '°' : '--', 'limit 3°', th('knock')],
-            ['Fuel rail', u.rail(rail), 'asked ' + u.rail(rt), th('rail-low')], ['Lambda', f(lam, 2), 'target ' + f(lt, 2), th('lean')], ['Intake air', u.temp(iat), 'limit ' + u.temp(60), th('iat')], ['Wastegate', num(g('wg')) ? Math.round(g('wg')) + ' %' : '--', '0 = closed', false],
+            ['Fuel rail', u.rail(rail), 'asked ' + u.rail(rt), th('rail-low')], ['Lambda', f(lam, 2), 'target ' + f(lt, 2), th('lean')], ['Intake air', u.temp(iat), c.outside() !== null ? 'outside ' + u.temp(c.outside()) : 'limit ' + u.temp(60), th('iat')], ['Wastegate', num(g('wg')) ? Math.round(g('wg')) + ' %' : '--', '0 = closed', false],
         ];
         right.forEach((q, i) => tile(796 + (i % 4) * 196, TOP + 6 + Math.floor(i / 4) * 153, 186, 147, q[0], q[1], q[2], q[3]));
         const low = [['Coolant', u.temp(c.coolant()), 'limit ' + u.temp(115), th('hot-coolant')], ['Oil', u.temp(c.oilT()), 'limit ' + u.temp(130), th('hot-oil')], ['Oil pressure', u.press(op, u.us ? 0 : 1), 'above air pressure', th('oilp')], ['Gearbox oil', u.temp(go), 'limit ' + u.temp(118), th('hot-gearbox')],
@@ -158,8 +158,8 @@ class View {
             if (r[2]) { cv.fillRect(F(r[2][0]), y - 16, F(r[2][1]) - F(r[2][0]), 12, withAlpha(OK, 0.45)); cv.text('normal ' + r[3](r[2][0]) + '-' + r[3](r[2][1]), bx, y + 20, 19, t.dim); }
             if (num(r[1])) cv.roundRect(F(r[1]) - 4, y - 23, 8, 26, 4, c);
         });
-        const facts = [num(p.retard) && 'Timing pulled ' + p.retard.toFixed(1) + '°', num(p.iat) && 'Intake ' + u.temp(p.iat), num(p.under) && 'Boost error ' + u.press(p.under)].filter(Boolean).join('   ');
-        cv.text(fit(cv, facts, 22, 560, 'label'), X + 26, TOP + 318, 22, t.text);
+        const facts = [num(p.retard) && 'Timing -' + p.retard.toFixed(1) + '°', num(p.iat) && 'Intake ' + u.temp(p.iat), num(p.out) && 'Outside ' + u.temp(p.out), num(p.under) && 'Under target ' + u.press(Math.max(0, p.under))].filter(Boolean).join('  ');
+        cv.text(fit(cv, facts, 21, 570, 'label'), X + 26, TOP + 318, 21, t.text);
         if (p.why.length) { let y = TOP + 356; p.why.slice(0, 3).forEach((s) => { if (y < BOT - 14) { cv.circle(X + 33, y - 8, 4, VCOL[p.verdict]); y = para(cv, s, X + 48, y, 22, 556, Math.max(1, Math.min(2, Math.floor((BOT - 6 - y) / 28) + 1)), t.text) + 6; } }); } else para(cv, 'Boost followed its target, no knock, fuel pressure held.', X + 26, TOP + 356, 22, 560, 2, t.dim);
         const C = p.curve || [], ch = (k, f) => C.filter((q) => num(q[k])).map((q) => [q[0], f(q[k])]);
         cv.text('Boost', 1112, TOP + 128, 21, t.dim); cv.fillRect(1384, TOP + 119, 20, 4, t.accent2); cv.text('target', 1412, TOP + 128, 19, t.dim); cv.fillRect(1480, TOP + 119, 20, 4, t.text); cv.text('actual', 1506, TOP + 128, 19, t.dim);
