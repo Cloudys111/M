@@ -1,0 +1,77 @@
+{
+  "id": "car_guard",
+  "title": "Car Guard",
+  "description": "Watches a tuned B58 while you drive: boost, power, torque, knock, fuel pressure, oil, temperatures, gearbox, tires and fault codes, against what is normal for your fuel, engine tune and gearbox tune. Says what is wrong, why, and what to do. Read only.",
+  "version": "1.0.0",
+  "vendor": "custom",
+  "loggingId": "OAG7",
+  "autostart": true,
+  "iconGlyph": "GRD",
+  "shared": ["cluster_render_client.js"],
+  "signals": {
+    "de.bmw.infotainment.vehicle.CDS": {
+      "statusEngineSpeed2": "rs",
+      "statusEngineTemperature": "rs"
+    },
+    "de.bmw.infotainment.vehicle.CDS2": {
+      "statusLongitudinalAccelerationMassCenter": "rs",
+      "statusLateralAccelerationMassCenter": "rs"
+    },
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "statusCarSpeed2": "rs"
+    },
+    "de.bmw.infotainment.drivingexcitement.FES": {
+      "statusActualValueTorque2": "rs"
+    },
+    "de.bmw.infrastructure.VehicleInformation": {
+      "statusGearboxDrive": "s",
+      "DataPowerTrain2": "s"
+    },
+    "de.bmw.infotainment.vehicle.Vehicle": {
+      "_optional": "the car's pressure unit, for the tires",
+      "statusNewCurrentUnitsStatusExt": "rs"
+    },
+    "de.bmw.infotainment.vehicle.TPMS": {
+      "_optional": "tire pressures",
+      "statusTyrePressure": "rs",
+      "statusTargetTyrePressure": "rs"
+    },
+    "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
+      "_instances": "SystemFunctionsInternalTasuInst1",
+      "_methods": ["sendTasuRequest"],
+      "_broadcasts": ["sendTasuResponse"]
+    }
+  },
+  "config": { "target": "panel" },
+  "screens": [
+    { "name": "MAIN", "kind": "canvas", "title": "Car Guard",
+      "buttons": [["BTN_ACTION", "Next alert"], ["BTN_PAGE", "Next page"], ["BTN_PREV", "Previous page"], ["BTN_SETTINGS", "Settings"]] }
+  ],
+  "settings": [
+    { "key": "fuel", "label": "Fuel in the tank", "type": "choice", "default": "93",
+      "options": [["87", "87 octane"], ["89", "89 octane"], ["91", "91 octane"], ["93", "93 octane"], ["e30", "E30 mix"], ["e50", "E40-E50 mix"]] },
+    { "key": "mhd", "label": "Engine tune", "type": "choice", "default": "s2",
+      "options": [["stock", "Stock"], ["s1", "MHD Stage 1"], ["s2", "MHD Stage 2"]] },
+    { "key": "mapFuel", "label": "Engine map made for", "type": "choice", "default": "93",
+      "options": [["91", "91 octane"], ["93", "93 octane"], ["e30", "E30 mix"], ["e50", "E40-E50 mix"]] },
+    { "key": "xhp", "label": "Gearbox tune", "type": "choice", "default": "s2",
+      "options": [["stock", "Stock"], ["s1", "xHP Stage 1"], ["s2", "xHP Stage 2"], ["s3", "xHP Stage 3"]] },
+    { "key": "downpipe", "label": "Downpipe", "type": "choice", "default": "catted",
+      "options": [["stock", "Stock"], ["catted", "High-flow catted"], ["catless", "Catless"]] },
+    { "key": "weight", "label": "Weight with driver and fuel", "type": "number", "unit": "kg", "default": 1900,
+      "steps": [1500, 1550, 1600, 1650, 1700, 1750, 1800, 1850, 1900, 1950, 2000, 2050, 2100, 2200, 2300] },
+    { "key": "cluster", "label": "Alerts on the instrument cluster", "type": "choice", "default": "all",
+      "options": [["all", "All"], ["important", "Ease off and stop only"], ["stop", "Stop only"], ["off", "Off"]] },
+    { "key": "autoScan", "label": "Read fault codes by itself", "type": "bool", "default": true },
+    { "key": "units", "label": "Units", "type": "choice", "default": "us",
+      "options": [["us", "°F, psi, lb-ft"], ["metric", "°C, bar, Nm"]] },
+    { "key": "practice", "label": "Practice mode (engine off)", "type": "choice", "default": "off",
+      "options": [["off", "Off"], ["healthy", "Healthy car"], ["leak", "Boost leak"], ["knock", "Knock on hot air"], ["pump", "Fuel pump giving up"], ["heat", "Overheating"], ["oil", "Oil pressure lost"], ["misfire", "Misfire in cylinder 3"], ["slip", "Gearbox slipping"], ["tyre", "Tire losing air"]] },
+    { "key": "theme", "label": "Colour theme", "type": "choice", "default": "m_tricolour",
+      "options": [["m_red", "M Red"], ["m_tricolour", "M Tricolour"], ["ice", "Ice White"], ["amber", "Night Amber"]] },
+    { "key": "layout", "label": "Screen layout", "type": "choice", "default": "full",
+      "options": [["full", "Full screen"], ["standard", "Standard"]] },
+    { "key": "renderer", "label": "Renderer", "type": "choice", "default": "auto",
+      "options": [["auto", "GPU (default)"], ["software", "Software"]] }
+  ]
+}
