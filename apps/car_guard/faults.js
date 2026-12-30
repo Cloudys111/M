@@ -87,12 +87,15 @@ function explain(addr, d, id) {
 class Faults {
     constructor(link, log, dir, onNew) {
         this.link = link; this.log = log; this.onNew = onNew; this.file = path.join(dir, 'faults.json');
-        this.at = 0; this.list = []; this.units = 0; this.scanning = false; this.error = ''; this.ids = {}; this.known = null;
-        try { const j = JSON.parse(fs.readFileSync(this.file, 'utf8')); this.at = j.at || 0; this.units = j.units || 0; this.ids = j.ids || {}; this.known = j.known || null; this.list = j.list || []; } catch (e) { /* first run */ }
+        this.at = 0; this.list = []; this.units = 0; this.scanning = false; this.error = ''; this.ids = {}; this.known = null; this.mine = {};
+        try { const j = JSON.parse(fs.readFileSync(this.file, 'utf8')); this.at = j.at || 0; this.units = j.units || 0; this.ids = j.ids || {}; this.known = j.known || null; this.list = j.list || []; this.mine = j.mine || {}; } catch (e) { /* first run */ }
     }
     save() {
-        try { fs.writeFileSync(this.file + '.tmp', JSON.stringify({ at: this.at, units: this.units, ids: this.ids, known: this.known, list: this.list })); fs.renameSync(this.file + '.tmp', this.file); } catch (e) { this.log.warn('faults not saved: ' + e.message); }
+        try { fs.writeFileSync(this.file + '.tmp', JSON.stringify({ at: this.at, units: this.units, ids: this.ids, known: this.known, list: this.list, mine: this.mine })); fs.renameSync(this.file + '.tmp', this.file); } catch (e) { this.log.warn('faults not saved: ' + e.message); }
     }
+    /** the driver knows this code (a part unplugged on purpose): still listed, but it no longer counts or warns */
+    isMine(r) { return !!this.mine[r.addr + ':' + r.code]; }
+    toggle(r) { const k = r.addr + ':' + r.code; if (this.mine[k]) delete this.mine[k]; else this.mine[k] = 1; this.save(); }
     async _id(addr) {
         if (this.ids[addr] !== undefined) return;
         const u = await this.link.read(addr, [0xF150], 2500);
@@ -134,7 +137,7 @@ class Faults {
         this.list = (only ? this.list.filter((r) => only.indexOf(r.addr) < 0) : []).concat(rows).sort((a, b) => b.sev - a.sev || (b.active ? 1 : 0) - (a.active ? 1 : 0) || a.addr - b.addr);
         this.at = Date.now(); this.units = units;
         const first = !this.known, was = this.known || {};
-        const fresh = rows.filter((r) => !r.ignore && r.sev > 0 && (!was[r.addr + ':' + r.code] || (r.active && was[r.addr + ':' + r.code] < 2)));
+        const fresh = rows.filter((r) => !r.ignore && !this.isMine(r) && r.sev > 0 && (!was[r.addr + ':' + r.code] || (r.active && was[r.addr + ':' + r.code] < 2)));
         const now = {};
         // a unit not asked this time keeps what was known of it; a fault that went and comes back is new again
         if (only) Object.keys(was).forEach((k) => { if (only.indexOf(Number(k.split(':')[0])) < 0) now[k] = was[k]; });
@@ -146,8 +149,8 @@ class Faults {
     /** for the Status page */
     summary() {
         if (!this.at) return null;
-        const act = this.list.filter((r) => r.active && !r.ignore), n = this.list.filter((r) => !r.ignore).length;
-        const sev = this.list.reduce((m, r) => Math.max(m, r.active || r.lamp ? r.sev : 0), 0);
+        const mine = this.list.filter((r) => !this.isMine(r)), act = mine.filter((r) => r.active && !r.ignore), n = mine.filter((r) => !r.ignore).length;
+        const sev = mine.reduce((m, r) => Math.max(m, r.active || r.lamp ? r.sev : 0), 0);
         return { sev, text: act.length ? act.length + ' active' : n ? n + ' stored' : 'None' };
     }
 }

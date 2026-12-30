@@ -22,15 +22,23 @@ class Checks {
     /** o: { store, units, profile: () => profile, onAlert(alert), onClear(id) } */
     constructor(o) {
         this.o = o; this.s = o.store; this.u = o.units;
-        this.h = {}; this.active = {}; this.running = 0; this.mis = {}; this.misLog = []; this.thrMax = 0;
-        this.gear = 0; this.gearAt = 0; this.ratio = {}; this.offLog = []; this.tyreHist = {}; this.sk = null; this.coolHist = [];
-        this.seen = { };
+        this.h = {}; this.hn = {}; this.asked = {}; this.active = {}; this.running = 0; this.mis = {}; this.misLog = []; this.thrMax = 0;
+        this.gear = 0; this.gearAt = 0; this.ratio = {}; this.offLog = []; this.tyreHist = {}; this.sk = typeof o.skSeen === 'number' ? o.skSeen : null; this.skAt = 0; this.skUntil = 0; this.coolHist = [];
+        this.wotAt = 0; this.bAt = 0; this.bWas = null; this.bNow = null;
     }
     g(k, age) { return this.s.get(k, this.t, age || FAST); }
     /** true once cond has been true for ms in a row; null (no data) starts over */
-    hold(id, cond, ms) {
-        if (!cond) { delete this.h[id]; return false; }
+    hold(id, cond, ms, key, n) {
+        this.asked[id] = true;
+        if (!cond) { delete this.h[id]; delete this.hn[id]; return false; }
         if (!this.h[id]) this.h[id] = this.t;
+        if (key) {
+            // the car can take a second to answer, and a value stays in the store meanwhile: the time alone would let ONE
+            // reading pass for a lasting problem. key: whose separate readings are counted, n: how many are needed
+            const c = this.hn[id] || (this.hn[id] = { n: 0, at: 0 }), at = this.s.at(key);
+            if (at !== c.at) { c.at = at; c.n++; }
+            if (c.n < n) return false;
+        }
         return this.t - this.h[id] >= ms;
     }
     /** on: raise (sev may go up while it lasts); off: cleared after 4 s of being off */
@@ -48,7 +56,7 @@ class Checks {
         }
     }
     drop(id) { delete this.active[id]; delete this.h[id]; }
-    reset() { this.h = {}; this.mis = {}; this.misLog = []; this.thrMax = 0; this.coolHist = []; this.running = 0; }
+    reset() { this.h = {}; this.hn = {}; this.misAt = 0; this.rpmH = null; this.lagAt = 0; this.cutAt = 0; this.wotAt = 0; this.bAt = 0; this.bWas = null; this.bNow = null; this.mis = {}; this.misLog = []; this.thrMax = 0; this.coolHist = []; this.running = 0; }
 
     coolant() { const b = this.g('coolant', SLOW * 5); return b !== null ? b : this.g('dmeCoolant', SLOW); }
     oilT() { const b = this.g('oil', SLOW * 5); return b !== null ? b : this.g('dmeOil', SLOW); }
@@ -63,6 +71,12 @@ class Checks {
     rpmNow() { const r = this.g('busRpm', 3000); return r !== null ? r : this.g('rpm'); }
 
     tick(t) {
+        this.asked = {};
+        this._tick(t);
+        // a condition not looked at this time (pedal up, no value) starts over, so nothing carries on from pull to pull
+        Object.keys(this.h).forEach((id) => { if (!this.asked[id]) { delete this.h[id]; delete this.hn[id]; } });
+    }
+    _tick(t) {
         this.t = t;
         const p = this.o.profile(), u = this.u;
         const rpm = this.rpmNow(), engine = num(rpm) && rpm > 400;
@@ -78,6 +92,27 @@ class Checks {
         const b = this.boost(), bt = this.boostTgt(), iat = this.g('iat', 5000);
         const out = this.outside();
         this.loadNow = load || wot;
+        // read fast before the pull is on, not after
+        const gl = this.g('gLong', 2000);
+        this.fastNow = this.loadNow || (num(pedal) && pedal > 45) || (num(tq) && tq > 150) || (num(gl) && gl > 0.13);
+        if (!wot) this.wotAt = 0; else if (!this.wotAt) this.wotAt = t;
+        // the last two separate boost readings: still climbing?
+        if (b !== null && this.s.at('boostAbs') !== this.bAt) { this.bAt = this.s.at('boostAbs'); this.bWas = this.bNow; this.bNow = b; }
+        // a shift also shows as revs falling with the pedal down, often before the gear signal says so
+        const rh = this.rpmH || (this.rpmH = []);
+        rh.push([t, rpm]); while (t - rh[0][0] > 500) rh.shift();
+        if (num(pedal) && pedal > 40 && rh[0][1] - rpm > 500) this.gearAt = t;
+        this._gear();
+        const sinceShift = t - this.gearAt, shiftMs = p.cut ? 1500 : 1000;
+        // anti-lag: heavy throttle with the ignition far back, on purpose. Its own boost target, mixture and timing are not
+        // faults; the hard boost limit, fuel pressure, knock, temperatures and oil pressure stay on
+        const spark = this.g('ign');
+        if (p.antilag && num(pedal) && pedal > 50 && spark !== null && spark < -4) this.lagAt = t;
+        const lag = p.antilag && t - (this.lagAt || -1e9) < 2500;
+        this.lagNow = lag;
+        // moments when the engine drops combustion on purpose: burbles off the gas, cut shifts, anti-lag
+        if ((p.burbles && num(pedal) && pedal < 15 && rpm > 1700) || (p.cut && sinceShift < 700) || lag) this.cutAt = t;
+        const climbing = this.bWas === null || b === null || this.bNow - this.bWas > 0.07;
 
         // ---- temperatures
         const cool = this.coolant(), oil = this.oilT();
@@ -86,7 +121,7 @@ class Checks {
             const rise = this.coolHist.length ? cool - this.coolHist[0][1] : 0;
             const stop = this.hold('hc3', cool >= 122, 2500), warn = this.hold('hc2', cool >= 115, 4000) || this.hold('hcr', cool >= 108 && rise > 9, 3000);
             this.alert('cool', 'hot-coolant', stop || warn, stop ? 3 : 2, () => ({
-                title: stop ? 'Engine is overheating' : 'Coolant is too hot', detail: 'Coolant ' + u.temp(cool) + (rise > 4 ? ', up ' + Math.round(u.us ? rise * 1.8 : rise) + '° in the last minute' : '') + '. This engine normally runs at ' + u.temp(80) + ' to ' + u.temp(110) + '.',
+                title: stop ? 'Engine is overheating' : 'Coolant is too hot', detail: 'Coolant ' + u.temp(cool) + (rise > 4 ? ', up ' + Math.round(u.us ? rise * 1.8 : rise) + '° in the last minute' : '') + '. This engine normally runs at ' + (p.cooling ? u.temp(70) + ' to ' + u.temp(105) + ' with sport cooling.' : u.temp(80) + ' to ' + u.temp(110) + '.'),
                 causes: ['Low coolant or a leak', 'Electric water pump or thermostat failing', 'Radiator fan not running or airflow blocked', out !== null && out < 25 ? 'Not the weather: it is only ' + u.temp(out) + ' outside' : 'Long hard driving in hot weather'],
                 action: stop ? 'Pull over safely and switch the engine off. Do not open the coolant cap while it is hot.' : 'Ease off, heater on full, A/C off. If it keeps climbing, pull over and switch off.' }));
         }
@@ -106,11 +141,13 @@ class Checks {
         // ---- oil pressure and level
         const op = this.oilP();
         if (op !== null && up > 12000) {
-            const min = rpm < 1300 ? 0.6 : rpm < 2200 ? 1.0 : rpm < 3500 ? 1.4 : 2.0;
+            // judged at the engine speed the reading was taken at, not at the one now
+            if (this.opSeen !== this.s.at('oilAbs')) { this.opSeen = this.s.at('oilAbs'); this.opRpm = rpm; }
+            const rpm0 = Math.min(rpm, this.opRpm || rpm), min = rpm0 < 1300 ? 0.6 : rpm0 < 2200 ? 1.0 : rpm0 < 3500 ? 1.4 : 2.0;
             const bad = op < min;
             // two separate readings at least, not one held value
             if (bad) { if (this.opAt !== this.s.at('oilAbs')) { this.opAt = this.s.at('oilAbs'); this.opN = (this.opN || 0) + 1; } } else this.opN = 0;
-            this.alert('oil', 'oilp', this.hold('oilp', bad, 1800) && this.opN >= 2, 3, () => ({ title: 'Oil pressure is too low', detail: u.press(op) + ' at ' + Math.round(rpm) + ' rpm. At least ' + u.press(min) + ' is expected.',
+            this.alert('oil', 'oilp', this.hold('oilp', bad, 1800) && this.opN >= 2, 3, () => ({ title: 'Oil pressure is too low', detail: u.press(op) + ' at ' + Math.round(rpm0) + ' rpm. At least ' + u.press(min) + ' is expected.',
                 causes: ['Low oil level', 'Oil pump or its control valve failing', 'Wrong or badly diluted oil', 'Faulty pressure sensor (only a mechanical gauge can tell)'], action: 'Pull over safely and switch the engine off now. Do not restart it until the level and pressure are checked.' }));
         }
         const lvl = this.g('oilLevel', 600000);
@@ -119,18 +156,17 @@ class Checks {
 
         // ---- boost
         const steady = this._steady('bt', bt, 0.12, 500);
-        this._gear();
         if (b !== null && load) {
             const hard = p.boost[1] + 0.21, // (lifting off or shifting drops the target before the air is gone: not overboost)
-                over = bt !== null && num(pedal) && pedal > 50 && t - this.gearAt > 700 ? b - bt : null;
+                over = bt !== null && bt > 0.4 && num(pedal) && pedal > 50 && sinceShift > shiftMs && !lag ? b - bt : null;
             // the target identifier ends at 2.56 bar absolute: right under it, only the hard limit counts
             const capped = bt !== null && bt + this.baro() > 2.54;
-            const s2 = this.hold('ob2', b > hard || (over !== null && !capped && over > 0.36), 350), s1 = this.hold('ob1', over !== null && !capped && over > 0.21, 700);
+            const s2 = this.hold('ob2', b > hard || (over !== null && !capped && over > 0.36), 350, 'boostAbs', 2), s1 = this.hold('ob1', over !== null && !capped && over > 0.21, 700, 'boostAbs', 3);
             this.alert('boost', 'overboost', s1 || s2, s2 ? 2 : 1, () => ({ title: 'Too much boost', detail: 'Boost ' + u.press(b) + (bt !== null ? ', the tune asks for ' + u.press(bt) : '') + ' at ' + Math.round(rpm) + ' rpm.' + (b > hard ? ' Over the limit for ' + p.title + '.' : ''),
                 causes: this._wg(true).concat(['Wastegate sticking or its rod out of adjustment', 'Boost sensor reading wrong', 'Map not matching the downpipe']), action: 'Lift off and stay out of boost. Take a datalog to your tuner before the next pull.' }));
         } else this.alert('boost', 'overboost', false);
-        if (b !== null && bt !== null && wot && rpm > 3200 && bt > 0.45 && steady) {
-            const d = bt - b, s2 = this.hold('ub2', d > 0.42, 800), s1 = this.hold('ub1', d > 0.21, 900);
+        if (b !== null && bt !== null && wot && rpm > 3200 && bt > 0.45 && steady && !climbing && t - this.wotAt > 1200 && sinceShift > shiftMs && !lag) {
+            const d = bt - b, s2 = this.hold('ub2', d > 0.42, 800, 'boostAbs', 3), s1 = this.hold('ub1', d > 0.21, 900, 'boostAbs', 3);
             this.alert('boost', 'underboost', s1 || s2, s2 ? 2 : 1, () => ({ title: 'Boost is below target', detail: 'Boost ' + u.press(b) + ', the tune asks for ' + u.press(bt) + ' at ' + Math.round(rpm) + ' rpm.',
                 causes: this._wg(false), action: s2 ? 'No more full throttle until the charge pipes and clamps are checked.' : 'Listen for a hiss under boost and check the charge pipe clamps.' }));
         } else this.alert('boost', 'underboost', false);
@@ -138,14 +174,14 @@ class Checks {
         const thr = this.g('throttle');
         if (wot && thr !== null) {
             this.thrMax = Math.max(this.thrMax, thr);
-            this.alert('boost', 'thr-close', this.hold('thr', load && rpm > 2500 && this.thrMax > 40 && thr < this.thrMax * 0.6 && t - this.gearAt > 900, 450), 1, () => ({ title: 'Engine closed the throttle', detail: 'Pedal is flat but the throttle went to ' + Math.round(thr) + ' %.',
+            this.alert('boost', 'thr-close', this.hold('thr', load && rpm > 2500 && this.thrMax > 40 && thr < this.thrMax * 0.6 && sinceShift > shiftMs && !lag && !(p.limit1 && this.gear === 1), 450, 'throttle', 2), 1, () => ({ title: 'Engine closed the throttle', detail: 'Pedal is flat but the throttle went to ' + Math.round(thr) + ' %.',
                 causes: ['Traction control or wheelspin', p.xhp === 'stock' ? 'The stock gearbox software reached its torque limit' : 'A torque limit in the engine or gearbox map', 'Protection: overboost, low fuel pressure or knock'], action: 'If it happens with good grip, log it for your tuner. MHD must be flashed with its xHP option on.' }));
         } else { if (!wot) this.thrMax = 0; this.alert('boost', 'thr-close', false); }
 
         // ---- fuel
         const rail = this.g('rail'), railT = this.g('railTgt');
         if (rail !== null && railT !== null && railT > 80 && rpm > 1500 && up > 15000) {
-            const d = railT - rail, s2 = this.hold('rl2', d > 60 || rail < railT * 0.75, 450), s1 = this.hold('rl1', load && d > 25, 800);
+            const d = railT - rail, s2 = this.hold('rl2', d > 60 || rail < railT * 0.75, 450, 'rail', 2), s1 = this.hold('rl1', load && d > 25, 800, 'rail', 3);
             this.alert('fuel', 'rail-low', s1 || s2, s2 ? 2 : 1, () => { const lp = this.g('lpfp', SLOW); return { title: 'Fuel pressure is dropping', detail: 'High pressure fuel ' + u.rail(rail) + ', the engine asks for ' + u.rail(railT) + ' at ' + Math.round(rpm) + ' rpm.' + (lp !== null ? ' Low side ' + u.press(lp) + '.' : ''),
                 causes: (lp !== null && lp < 4 ? ['In-tank pump or fuel filter: the low side is weak too'] : ['High pressure pump at its limit or worn']).concat([p.ethanolMap || (this.g('ethanol', 600000) || 0) > 25 ? 'Too much ethanol for the stock pump' : 'Low fuel in the tank during hard cornering', 'Fuel pressure sensor']),
                 action: 'Lift off. A pressure drop at full throttle makes the engine run lean. No more pulls until it is fixed.' }; });
@@ -153,9 +189,9 @@ class Checks {
         const lp = this.g('lpfp', SLOW);
         if (lp !== null && up > 15000) this.alert('fuel', 'lp-low', this.hold('lp', lp < 3, 3500), 2, () => ({ title: 'In-tank fuel pump is weak', detail: 'Low pressure fuel ' + u.press(lp) + '.', causes: ['In-tank pump or its controller', 'Clogged fuel filter', 'Nearly empty tank'], action: 'No full throttle. The engine may cut out: keep to the right lane and have it checked.' }));
         const lam = this.g('lambda'), lamT = this.g('lambdaTgt');
-        if (lam !== null && wot && b !== null && b > 0.35 && rpm > 2300) {
+        if (lam !== null && wot && b !== null && b > 0.35 && (bt === null || bt > 0.35) && rpm > 2300 && sinceShift > shiftMs && !lag) {
             const d = lamT !== null ? lam - lamT : 0;
-            const s2 = this.hold('ln2', d > 0.12 || (lam > 1.03 && b > 0.7), 500), s1 = this.hold('ln1', d > 0.07, 700);
+            const s2 = this.hold('ln2', d > 0.12 || (lam > 1.03 && b > 0.7), 500, 'lambda', 2), s1 = this.hold('ln1', d > 0.07, 700, 'lambda', 3);
             this.alert('fuel', 'lean', s1 || s2, s2 ? 2 : 1, () => ({ title: 'Running lean under boost', detail: 'Lambda ' + lam.toFixed(2) + (lamT !== null ? ', target ' + lamT.toFixed(2) : '') + ' at ' + u.press(b) + ' boost.',
                 causes: (rail !== null && railT !== null && railT - rail > 20 ? ['Fuel pressure is dropping at the same time: fuel pump'] : ['Air leak between turbo and engine, or before the sensor']).concat(['Injector problem', 'Oxygen sensor failing']), action: 'Lift off now. Lean under boost melts pistons. No more pulls until it is found.' }));
         } else this.alert('fuel', 'lean', false);
@@ -166,24 +202,31 @@ class Checks {
 
         // ---- knock
         const r = this.g('retard'), pull = r === null ? null : Math.abs(r);
-        if (pull !== null && load) {
-            const s2 = this.hold('kn2', pull >= 5, 350), s1 = this.hold('kn1', pull >= 3, 500);
+        if (pull !== null && load && sinceShift > (p.cut ? 700 : 300)) {
+            const s2 = this.hold('kn2', pull >= 5, 350, 'retard', 2), s1 = this.hold('kn1', pull >= 3, 500, 'retard', 2);
             this.alert('knock', 'knock', s1 || s2, s2 ? 2 : 1, () => ({ title: s2 ? 'Heavy knock' : 'Knock: timing is being pulled', detail: 'The engine took out ' + pull.toFixed(1) + '° of timing on average at ' + Math.round(rpm) + ' rpm.' + (iat !== null ? ' Intake air ' + u.temp(iat) + '.' : ''),
                 causes: [iat !== null && iat > 55 ? 'Hot intake air: ' + u.temp(iat) : 'Fuel octane lower than the ' + p.map.toUpperCase() + ' map needs', iat !== null && iat > 55 ? 'Fuel octane too low' : 'Bad batch of fuel', 'Worn or wrongly gapped spark plugs', 'Carbon or oil in the intake'],
                 action: s2 ? 'Lift off and stay out of boost. Refill with fresh 93 and check the plugs before the next pull.' : 'Ease off for now. If it comes back on a fresh tank of 93, check plugs and take a datalog.' }));
         } else this.alert('knock', 'knock', false);
         const ig = IGN.map((k) => this.g(k, 1200));
-        if (load && ig.every(num) && Math.max.apply(null, IGN.map((k) => this.s.at(k))) - Math.min.apply(null, IGN.map((k) => this.s.at(k))) < 50) {
+        // each cylinder's timing is set at its own ignition: while it changes fast (on the gas, a shift) they differ anyway
+        if (load && num(pedal) && pedal > 60 && rpm > 2000 && sinceShift > shiftMs && !lag && (!wot || t - this.wotAt > 900) && ig.every(num) && Math.max.apply(null, IGN.map((k) => this.s.at(k))) - Math.min.apply(null, IGN.map((k) => this.s.at(k))) < 50) {
             const so = ig.slice().sort((x, y) => x - y), med = (so[2] + so[3]) / 2, i = ig.indexOf(so[0]), low = med - so[0];
-            this.alert('knock', 'knock-cyl', this.hold('kc' + i, low >= 4, 700), low >= 7 ? 2 : 1, () => ({ title: 'Cylinder ' + (i + 1) + ' is knocking', detail: 'Its timing is ' + low.toFixed(1) + '° behind the other cylinders.',
+            this.alert('knock', 'knock-cyl', this.hold('kc' + i, low >= 4, 700, 'ign1', 3), low >= 7 ? 2 : 1, () => ({ title: 'Cylinder ' + (i + 1) + ' timing was pulled', detail: 'It ran ' + low.toFixed(1) + '° less timing than the others in three readings in a row. The engine does that when it senses knock in one cylinder.',
                 causes: ['Spark plug or coil of cylinder ' + (i + 1), 'Injector of cylinder ' + (i + 1), 'Carbon build-up'], action: 'Once in a while is normal on this engine. If the same cylinder keeps coming up, swap its plug and coil to another cylinder and see if it follows.' }));
         } else this.alert('knock', 'knock-cyl', false);
         const sk = this.g('superknock', 900000);
         if (sk !== null) {
-            if (this.sk !== null && sk > this.sk) { this.h.skUntil = t + 600000; this.skN = sk - this.sk; }
-            this.sk = sk;
-            this.alert('knock', 'knock-super', (this.h.skUntil || 0) > t, 2, () => ({ title: 'Pre-ignition event recorded', detail: 'The engine counted ' + this.skN + ' new superknock event' + (this.skN > 1 ? 's' : '') + '. This is the kind that breaks pistons.',
-                causes: ['Full throttle at low rpm in a high gear', 'Oil getting into the intake', 'Fuel too low in octane', 'Overheated spark plug'], action: 'No boost until it is looked at. Never floor it below 2,500 rpm in a high gear.' }));
+            const at = this.s.at('superknock');
+            if (this.sk !== null && sk > this.sk) {
+                this.skUntil = t + 600000; this.skN = sk - this.sk; this.skGap = this.skAt ? Math.max(1, Math.round((at - this.skAt) / 60000)) : 0;
+                this.skRow = this.o.skRow ? this.o.skRow() : '';
+            }
+            if (sk !== this.sk && this.o.onSk) this.o.onSk(sk);
+            this.sk = sk; this.skAt = at;
+            this.alert('knock', 'knock-super', this.skUntil > t, 2, () => ({ title: 'Pre-ignition was counted',
+                detail: 'The engine\'s own counter went up by ' + this.skN + '. It is only read now and then, so it happened ' + (this.skGap ? 'in the last ' + this.skGap + ' min' : 'since the last drive') + ', not at this moment.' + (this.skRow ? ' Latest entry: ' + this.skRow + '.' : ''),
+                causes: ['Full throttle at low rpm in a high gear', 'Full throttle before the oil is warm', 'Fuel too low in octane', 'Oil getting into the intake', 'Overheated or worn spark plug'], action: 'No boost until it is looked at. Never floor it below 2,500 rpm in a high gear.' }));
         }
 
         this._misfires();
@@ -221,19 +264,28 @@ class Checks {
             : ['Wastegate is open (' + Math.round(wg) + ' %) while more boost is asked for: actuator or rod', 'The engine is holding boost back on purpose: check for knock or heat alerts', 'Small boost leak'];
     }
     _gear() {
-        const e = this.g('eGear', 1500), g = e !== null ? e : this.g('busGear', 60000);
+        // the car's own gear signal comes at once, the gearbox unit's is asked for about once a second
+        const e = this.g('busGear', 5000), g = e !== null && e > 0 ? e : this.g('eGear', 1500);
         if (g !== null && g !== this.gear) { this.gear = g; this.gearAt = this.t; }
     }
     _misfires() {
         const now = this.t;
+        const rise = [], at = this.s.at(MIS[0]), from = this.misAt || at;
         MIS.forEach((k, i) => {
             const v = this.g(k, 8000);
             if (v === null) return;
             const was = this.mis[k];
             // the counter covers a moving window: only its rises are misfires
-            if (was !== undefined && v > was) this.misLog.push([now, i, v - was]);
+            if (was !== undefined && v > was) rise.push([now, i, v - was]);
             this.mis[k] = v;
         });
+        this.misAt = at;
+        // burbles, cut shifts and anti-lag skip combustion in all cylinders, and the engine may count that. A rise spread
+        // over the cylinders with one of those since the last look is not counted; one cylinder standing out always is
+        if (rise.length) {
+            const all = rise.reduce((a, x) => a + x[2], 0), top = rise.reduce((a, x) => Math.max(a, x[2]), 0);
+            if (!((this.cutAt || 0) > from - 800 && top < all * 0.7)) rise.forEach((x) => this.misLog.push(x));
+        }
         while (this.misLog.length && now - this.misLog[0][0] > 25000) this.misLog.shift();
         const per = [0, 0, 0, 0, 0, 0];
         this.misLog.forEach((x) => { per[x[1]] += x[2]; });
@@ -260,10 +312,10 @@ class Checks {
         if (fresh && num(tq) && tq < 180 && tq > -40) { if (!L.n || Math.abs(k - L.k) / L.k < 0.02) { L.n++; L.k += (k - L.k) / Math.min(L.n, 60); } else if (L.n < 15) { L.n = 1; L.k = k; } }
         const ready = L.n >= 15, slip = ready ? inp - out * L.k : 0;
         this.slipNow = ready ? slip : null;
-        this.alert('gbx', 'slip', this.hold('slip', ready && num(tq) && tq > 200 && Math.abs(slip) > 90 && Math.abs(slip) > inp * 0.03, 700), 2, () => ({ title: 'Gearbox is slipping in gear ' + gear, detail: Math.round(Math.abs(slip)) + ' rpm of clutch slip at ' + u.tq(tq) + '.',
+        this.alert('gbx', 'slip', this.hold('slip', ready && num(tq) && tq > 200 && Math.abs(slip) > 90 && Math.abs(slip) > inp * 0.03, 700, 'egsIn', 2), 2, () => ({ title: 'Gearbox is slipping in gear ' + gear, detail: Math.round(Math.abs(slip)) + ' rpm of clutch slip at ' + u.tq(tq) + '.',
             causes: ['Clutch pressure too low for this torque', p.xhp === 'stock' ? 'Stock gearbox software on a tuned engine' : 'Clutch adaptations not settled after the xHP flash', 'Low or worn gearbox oil', 'Worn clutches'], action: 'No full throttle: slip burns clutches in minutes. Check the oil, then reset and re-drive the gearbox adaptations.' }));
         const er = this.g('rpm', 900), conv = er === null ? null : er - inp;
-        this.alert('gbx', 'lockup', this.hold('lock', gear >= 3 && conv !== null && conv > 180 && num(tq) && tq > 300 && er > 2600, 1300), 1, () => ({ title: 'Torque converter is not holding', detail: 'The lock-up clutch slips ' + Math.round(conv) + ' rpm at ' + u.tq(tq) + ' in gear ' + gear + '.',
+        this.alert('gbx', 'lockup', this.hold('lock', gear >= 3 && conv !== null && conv > 180 && num(tq) && tq > 300 && er > 2600, 1300, 'egsIn', 3), 1, () => ({ title: 'Torque converter is not holding', detail: 'The lock-up clutch slips ' + Math.round(conv) + ' rpm at ' + u.tq(tq) + ' in gear ' + gear + '.',
             causes: ['Lock-up clutch overwhelmed by the torque', 'Converter pressure or adaptation', 'Worn converter clutch'], action: 'Ease off and mention it to whoever tunes the gearbox. It also heats the gearbox oil.' }));
     }
     _fuelQuality(p, up) {

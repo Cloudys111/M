@@ -40,7 +40,7 @@ const V = {
     dmeOil: [c(0x4402, 'u16', 0.75, -48, -45, 190), c(0x5822, 'u8', 1, -60, -45, 190)],
     oilAbs: [c(0x4436, 'u16', 0.001, 0, 0.4, 15), c(0x586F, 's16', 0.001, 0, 0.4, 15)],
     lpfp: [c(0x58F3, 'u16', 0.001, 0, 0, 15), c(0x5463, 's16', 0.001, 0, 0, 15)],
-    volts: [c(0x5853, 'u16', 0.001, 0, 5, 19)],
+    volts: [c(0x5853, 'u16', 0.001, 0, 5, 19), c(0xF442, 'u16', 0.001, 0, 5, 19)],
     oilLevel: [c(0x5811, 'u8', 0.01, 0, 0, 2.5), c(0x442F, 'u8', 0.01, 0, 0, 2.5)],
     ethanol: [c(0x550D, 'u8', 0.39215686, 0, 0, 100)],
     octAdapt: [c(0x5776, 'u8', 0.00390625, 0, 0, 1)],
@@ -57,15 +57,15 @@ const EGS_GEAR = { 3: 1, 4: 2, 5: 3, 6: 4, 7: 5, 8: 6, 9: 7, 16: 8 };
 const IGN = ['ign1', 'ign2', 'ign3', 'ign4', 'ign5', 'ign6'], MIS = ['mis1', 'mis2', 'mis3', 'mis4', 'mis5', 'mis6'];
 /** What is read together (one request), and how often: [ms under load, ms cruising]. */
 const GROUPS = [
-    { id: 'boost', ecu: DME, keys: ['rpm', 'boostAbs', 'boostTgtAbs', 'rail', 'railTgt', 'lambda', 'lambdaTgt', 'retard'], ms: [0, 1000] },
-    { id: 'air', ecu: DME, keys: ['torque', 'pedal', 'throttle', 'iat', 'wg', 'wgDuty', 'knock', 'load'], ms: [0, 1000] },
-    { id: 'ign', ecu: DME, keys: IGN, ms: [400, 6000] },
+    { id: 'boost', ecu: DME, keys: ['rpm', 'boostAbs', 'boostTgtAbs', 'rail', 'railTgt', 'lambda', 'lambdaTgt', 'retard'], ms: [0, 500] },
+    { id: 'air', ecu: DME, keys: ['torque', 'pedal', 'throttle', 'iat', 'wg', 'wgDuty', 'knock', 'ign'], ms: [0, 500] },
+    { id: 'ign', ecu: DME, keys: IGN, ms: [700, 6000] },
     { id: 'oil', ecu: DME, keys: ['oilAbs', 'baro', 'dmeOil', 'dmeCoolant', 'lpfp', 'volts'], ms: [1200, 1500] },
-    { id: 'mis', ecu: DME, keys: MIS, ms: [1500, 3000] },
+    { id: 'mis', ecu: DME, keys: MIS, ms: [2500, 3000] },
     { id: 'slow', ecu: DME, keys: ['oilLevel', 'ethanol', 'octAdapt', 'mixAdapt'], ms: [60000, 30000] },
     { id: 'sk', ecu: DME, keys: ['superknock'], ms: [300000, 120000] },
-    { id: 'slip', ecu: EGS, keys: ['egsIn'], ms: [350, 3000] },
-    { id: 'gear', ecu: EGS, keys: ['egsGear'], ms: [350, 3000] },
+    { id: 'slip', ecu: EGS, keys: ['egsIn'], ms: [900, 3000] },
+    { id: 'gear', ecu: EGS, keys: ['egsGear'], ms: [900, 3000] },
     { id: 'egsT', ecu: EGS, keys: ['gearOil'], ms: [5000, 5000] },
 ];
 const DEFS = Object.assign({}, V, G);
@@ -104,4 +104,18 @@ function split(reply, defs) {
     }
     return out;
 }
-module.exports = { DEFS, GROUPS, DME, EGS, EGS_GEAR, IGN, MIS, decode, split, num };
+/**
+ * The engine's record of its pre-ignition events (407F): up to 20 entries of { rpm, load %, coolant and intake °C, oct 0..1,
+ * km (its own mileage count) }, the latest mileage first. Entries never written are left out.
+ */
+function knockRecord(b) {
+    const w = (i) => b[i] * 256 + b[i + 1], out = [];
+    if (!b || b.length < 304) return out;
+    for (let i = 0; i < 20; i++) {
+        const rpm = w(40 + 2 * i) * 0.5, load = b[80 + i] * 0.75, cool = w(120 + 2 * i) * 0.1 - 273.14, km = w(160 + 2 * i);
+        if (rpm < 400 || rpm > 8000 || cool < -40 || cool > 150) continue;
+        out.push({ i, rpm: Math.round(rpm), load: Math.round(load), cool: Math.round(cool), iat: Math.round(b[284 + i] * 0.75 - 48), pre: b[20 + i] > 0, km });
+    }
+    return out.sort((x, y) => y.km - x.km || x.i - y.i);
+}
+module.exports = { knockRecord, DEFS, GROUPS, DME, EGS, EGS_GEAR, IGN, MIS, decode, split, num };

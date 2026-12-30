@@ -3,7 +3,7 @@
 const G = require('./kit/gauges');
 const { withAlpha } = require('./kit/canvas');
 const { num } = require('./units');
-const { NAME, conflicts, LBFT } = require('./profile');
+const { NAME, extras, conflicts, LBFT } = require('./profile');
 const { fit } = require('./cluster');
 
 const OK = '#2fd27a', WATCH = '#ffb020', EASE = '#ff8a1f', STOP = '#ff3b3b', NONE = '#6d7787';
@@ -31,11 +31,17 @@ function para(cv, s, x, y, size, w, n, c, font) {
     L.forEach((l, i) => cv.text(l, x, y + i * lh, size, c, { font: font || 'label' }));
     return y + L.length * lh;
 }
+const tz = require('./tz');
 const two = (n) => String(n).padStart(2, '0');
 
 class View {
     constructor(ctx, guard) { this.ctx = ctx; this.g = guard; this.page = 0; this.sel = { 2: 0, 3: 0, 4: 0 }; this.off = { 2: 0, 3: 0, 4: 0 }; }
     get now() { return Date.now(); }
+    /** a time in the zone of Settings (the head unit's own clock runs on UTC) */
+    date(ms) {
+        const o = tz.offset(this.ctx.settings.get('timeZone'), ms), d = new Date(ms + (o || 0) * 60000);
+        return o === null ? new Date(ms) : { getMonth: () => d.getUTCMonth(), getDate: () => d.getUTCDate(), getHours: () => d.getUTCHours(), getMinutes: () => d.getUTCMinutes() };
+    }
     when(t) {
         const m = Math.round((Date.now() - t) / 60000);
         return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.floor(m / 60) + ' h ago' : Math.floor(m / 1440) + (m < 2880 ? ' day ago' : ' days ago');
@@ -51,7 +57,7 @@ class View {
     status(cv, t, v, o) {
         const top = o.active[0], L = 24, LW = 560;
         let word, col, head, body, act = '';
-        const dt = o.dtc && o.dtc.sev >= 2 && (!top || o.dtc.sev > top.sev) ? this.g.faults.list[0] : null;
+        const dt = o.dtc && o.dtc.sev >= 2 && (!top || o.dtc.sev > top.sev) ? this.g.faults.list.find((f) => !this.g.faults.isMine(f)) : null;
         if (dt) { word = WORD[o.dtc.sev]; col = COL[o.dtc.sev]; head = 'Active fault in ' + dt.unit; body = dt.text + '. ' + dt.means; act = dt.action; } else if (top) { word = WORD[top.sev]; col = COL[top.sev]; head = top.title; body = top.detail; act = top.action; } else if (o.recent.length) {
             const a = o.recent[0]; word = 'CHECK THIS'; col = COL[a.sev]; head = a.title; body = (o.engine ? 'Not happening now. Seen ' : 'Seen ') + this.when(a.t) + '. ' + a.detail; act = a.action;
         } else if (!o.engine) {
@@ -129,7 +135,7 @@ class View {
         if (n > rows) cv.scroll = true;
         if (n > rows) cv.text((this.off[p] + 1) + '-' + Math.min(n, this.off[p] + rows) + ' of ' + n, k.x + k.w - (p === 2 ? 4 : p === 3 ? 200 : 150), k.y - 16, 20, t.dim, { align: 'right' });
     }
-    count() { return { 2: this.g.view.pulls.length, 3: this.g.faults.list.length, 4: this.g.view.alerts.length }[this.page] || 0; }
+    count() { return { 2: this.g.view.pulls.length, 3: this.g.faultRows().length, 4: this.g.view.alerts.length }[this.page] || 0; }
     /** a big empty page: what it is for */
     _empty(cv, t, a, b) { this.card(cv, t, 24, TOP + 6, 1552, BOT - TOP - 6); cv.text(a, 800, 260, 36, t.text, { align: 'center', font: 'bold' }); cv.text(b, 800, 306, 25, t.dim, { align: 'center' }); }
 
@@ -139,7 +145,7 @@ class View {
         if (!L.length) { this._empty(cv, t, v.pull.recording ? 'Recording...' : 'No pulls yet', 'Any full throttle run from low to high rpm is recorded and judged by itself. 3rd gear says the most.'); return; }
         cv.text('Full throttle pulls', 34, TOP + 36, 26, t.text, { font: 'bold' });
         this._list(cv, t, L.length, 5, { x: 24, y: TOP + 52, w: 440, h: 83 }, (i, x, y) => {
-            const p = L[i], c = VCOL[p.verdict], d = new Date(p.at);
+            const p = L[i], c = VCOL[p.verdict], d = this.date(p.at);
             cv.fillRect(x, y + 12, 6, 51, c);
             cv.text((p.hp ? p.hp + ' hp' : '-- hp') + '  ' + u.press(p.boost), x + 24, y + 34, 26, t.text, { font: 'bold' });
             cv.text(d.getMonth() + 1 + '/' + d.getDate() + ' ' + two(d.getHours()) + ':' + two(d.getMinutes()) + (p.gear ? '  gear ' + p.gear : '') + '  to ' + p.to, x + 24, y + 62, 21, t.dim);
@@ -160,7 +166,7 @@ class View {
         });
         const facts = [num(p.retard) && 'Timing -' + p.retard.toFixed(1) + '°', num(p.iat) && 'Intake ' + u.temp(p.iat), num(p.out) && 'Outside ' + u.temp(p.out), num(p.under) && 'Under target ' + u.press(Math.max(0, p.under))].filter(Boolean).join('  ');
         cv.text(fit(cv, facts, 21, 570, 'label'), X + 26, TOP + 318, 21, t.text);
-        if (p.why.length) { let y = TOP + 356; p.why.slice(0, 3).forEach((s) => { if (y < BOT - 14) { cv.circle(X + 33, y - 8, 4, VCOL[p.verdict]); y = para(cv, s, X + 48, y, 22, 556, Math.max(1, Math.min(2, Math.floor((BOT - 6 - y) / 28) + 1)), t.text) + 6; } }); } else para(cv, 'Boost followed its target, no knock, fuel pressure held.', X + 26, TOP + 356, 22, 560, 2, t.dim);
+        if (p.why.length) { let y = TOP + 356; p.why.slice(0, 3).forEach((s) => { if (y < BOT - 14) { cv.circle(X + 33, y - 8, 4, VCOL[p.verdict]); y = para(cv, s, X + 48, y, 22, 556, Math.max(1, Math.min(2, Math.floor((BOT - 6 - y) / 28) + 1)), t.text) + 6; } }); } else para(cv, p.reads < 6 || !num(p.under) ? 'Only ' + (num(p.reads) ? p.reads : 'a few') + ' boost readings, too few to judge how well boost held. Peaks are still real. A longer pull says more.' : 'Boost held its target, no strong knock, fuel pressure held.', X + 26, TOP + 356, 22, 560, 4, t.dim);
         const C = p.curve || [], ch = (k, f) => C.filter((q) => num(q[k])).map((q) => [q[0], f(q[k])]);
         cv.text('Boost', 1112, TOP + 128, 21, t.dim); cv.fillRect(1384, TOP + 119, 20, 4, t.accent2); cv.text('target', 1412, TOP + 128, 19, t.dim); cv.fillRect(1480, TOP + 119, 20, 4, t.text); cv.text('actual', 1506, TOP + 128, 19, t.dim);
         const x0 = Math.floor(p.from / 1000) * 1000, x1 = Math.max(x0 + 2000, Math.ceil(p.to / 1000) * 1000), cx = { xMin: x0, xMax: x1, xStep: 1000, xFmt: (x) => String(x / 1000) };
@@ -171,8 +177,8 @@ class View {
 
     /* ---------- Faults ---------- */
     faults(cv, t) {
-        const f = this.g.faults, L = f.list;
-        cv.text(f.scanning ? 'Reading all control units...' : f.error || (f.at ? f.units + ' units checked ' + this.when(f.at) + ', ' + L.length + ' code' + (L.length === 1 ? '' : 's') : 'Not scanned yet'), 34, TOP + 36, 25, f.error ? WATCH : t.text, { font: 'bold' });
+        const f = this.g.faults, L = this.g.faultRows();
+        cv.text(f.scanning ? 'Reading all control units...' : f.error || (f.at ? f.units + ' units checked ' + this.when(f.at) + ', ' + f.list.length + ' code' + (f.list.length === 1 ? '' : 's') : 'Not scanned yet'), 34, TOP + 36, 25, f.error ? WATCH : t.text, { font: 'bold' });
         G.button(cv, t, 604, TOP + 8, 170, 40, f.scanning ? 'Scanning' : 'Scan now', () => { this.g.scanNow(); }, { key: 'scan', busy: f.scanning, primary: !f.at });
         if (!L.length) {
             this.card(cv, t, 24, TOP + 58, 1552, BOT - TOP - 58);
@@ -181,19 +187,20 @@ class View {
             return;
         }
         this._list(cv, t, L.length, 6, { x: 24, y: TOP + 58, w: 750, h: 68 }, (i, x, y) => {
-            const d = L[i], c = d.ignore ? NONE : d.active ? COL[Math.max(1, d.sev)] : NONE;
+            const d = L[i], my = f.isMine(d), c = d.ignore || my ? NONE : d.active ? COL[Math.max(1, d.sev)] : NONE;
             cv.fillRect(x, y + 10, 6, 40, c);
             cv.text(fit(cv, d.text, 23, 600, 'label'), x + 22, y + 27, 23, t.text);
             cv.text(d.code + '  ' + d.unit, x + 22, y + 51, 19, t.dim);
-            cv.text(d.active ? 'ACTIVE' : 'STORED', x + 732, y + 38, 19, c, { align: 'right', font: 'bold' });
+            cv.text(my ? 'KNOWN' : d.active ? 'ACTIVE' : d.code === 'record' ? 'INFO' : 'STORED', x + 732, y + 38, 19, c, { align: 'right', font: 'bold' });
         });
         const d = L[this.sel[3]], X = 794, W = 782;
         this.card(cv, t, X, TOP + 6, W, BOT - TOP - 6);
         cv.text(d.unit + '  ' + d.code, X + 28, TOP + 50, 26, t.dim, { font: 'bold' });
         let y = para(cv, d.text, X + 28, TOP + 94, 30, W - 56, 3, t.text, 'bold');
-        cv.text(d.active ? 'Present right now' : 'Stored, not present right now', X + 28, y + 12, 24, d.active ? COL[Math.max(1, d.sev)] : t.dim, { font: 'bold' });
-        y = para(cv, d.means, X + 28, y + 56, 25, W - 56, 3, t.text);
+        cv.text(d.active ? 'Present right now' : d.code === 'record' ? 'The engine\'s own record' : 'Stored, not present right now', X + 28, y + 12, 24, d.active ? COL[Math.max(1, d.sev)] : t.dim, { font: 'bold' });
+        y = para(cv, d.means, X + 28, y + 56, 25, W - 56, d.code === 'record' ? 5 : 3, t.text);
         para(cv, d.action, X + 28, y + 10, 25, W - 56, 3, OK);
+        if (d.code !== 'record') G.button(cv, t, X + 28, BOT - 100, 330, 44, f.isMine(d) ? 'Warn me again' : 'I know about this one', () => { f.toggle(d); }, { key: 'mine' });
         cv.text('Car Guard only reads. Clear codes with Fault Scanner or your OBD tool.', X + 28, BOT - 22, 20, t.dim);
     }
 
@@ -212,7 +219,7 @@ class View {
         const a = L[this.sel[4]], X = 620, W = 956;
         this.card(cv, t, X, TOP + 6, W, BOT - TOP - 6);
         cv.text(WORD[a.sev], X + 28, TOP + 48, 24, COL[a.sev], { font: 'bold' });
-        const d = new Date(a.t);
+        const d = this.date(a.t);
         cv.text(d.getMonth() + 1 + '/' + d.getDate() + ' ' + two(d.getHours()) + ':' + two(d.getMinutes()), X + W - 26, TOP + 48, 22, t.dim, { align: 'right' });
         let y = para(cv, a.title, X + 28, TOP + 94, 36, W - 56, 1, t.text, 'bold');
         y = para(cv, a.detail, X + 28, y - 4, 25, W - 56, 3, t.dim);
@@ -244,11 +251,11 @@ class View {
             cv.text(q[0], x, TOP + 92, 22, t.dim); cv.text(q[1], x, TOP + 134, 38, t.text, { font: 'bold' }); cv.text(q[2], x, TOP + 162, 21, t.dim);
         });
         const bad = conflicts(p);
-        if (bad.length) { cv.text(bad[0].title, X + 28, TOP + 208, 25, COL[bad[0].sev], { font: 'bold' }); para(cv, bad[0].detail, X + 28, TOP + 238, 21, W - 56, 2, t.text); } else para(cv, 'At the crank, as the engine computer reports it, in a full pull. The tune\'s own targets are checked too, whatever the setup.', X + 28, TOP + 208, 22, W - 56, 2, t.dim);
+        if (bad.length) { cv.text(bad[0].title, X + 28, TOP + 208, 25, COL[bad[0].sev], { font: 'bold' }); para(cv, bad[0].detail, X + 28, TOP + 238, 21, W - 56, 2, t.text); } else para(cv, 'Peaks of a full pull, at the crank.' + (extras(p).length ? ' Also allowed for: ' + extras(p).join(', ') + '. Change these in Settings.' : ' Burbles, anti-lag and more are in Settings.'), X + 28, TOP + 202, 22, W - 56, 3, t.dim);
         this.card(cv, t, X, TOP + 282, W, BOT - TOP - 282);
         cv.text('What Car Guard can see', X + 28, TOP + 322, 26, t.text, { font: 'bold' });
         const q = this.g.poller, e = this.g.real.checks.engine, n = Object.keys(q.use).filter((k) => q.use[k]).length;
-        cv.text(!e ? 'Engine computer: starts with the engine' : q.probed ? n + ' values from engine and gearbox' + (q.missing.length ? ', ' + q.missing.length + ' not on this car' : '') : 'Asking the engine computer, ' + Math.round(q.progress * 100) + ' %', X + 28, TOP + 356, 23, e && q.probed ? OK : t.dim);
+        cv.text(!e ? 'Engine computer: starts with the engine' : q.probed ? n + ' values from engine and gearbox' + (q.missing.length ? ', ' + q.missing.length + ' missing' : '') + (q.rate() ? ', boost ' + q.rate().toFixed(1) + ' times a second in a pull' : '') : 'Asking the engine computer, ' + Math.round(q.progress * 100) + ' %', X + 28, TOP + 356, 23, e && q.probed ? OK : t.dim);
         cv.text('Cluster alerts: ' + (set.get('cluster') === 'off' ? 'off' : this.g.banner.state), X + 28, TOP + 388, 23, this.g.banner.state === 'working' ? OK : t.dim);
         G.button(cv, t, X + 28, TOP + 408, 250, 46, 'Test cluster alert', () => { this.g.testBanner(); }, { key: 'test' });
         G.button(cv, t, X + 292, TOP + 408, 210, 46, 'Clear pulls', () => { this.g.clearPulls(); }, { key: 'clrp', confirm: true });

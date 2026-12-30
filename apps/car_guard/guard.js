@@ -15,7 +15,7 @@ const { ClusterBanner } = require('./cluster');
 const { Units, num } = require('./units');
 const { profile } = require('./profile');
 const { Demo, MODES } = require('./demo');
-const { IGN } = require('./values');
+const { IGN, knockRecord } = require('./values');
 
 const TPMS = 'de.bmw.infotainment.vehicle.TPMS', VEH = 'de.bmw.infotainment.vehicle.Vehicle';
 const DRIVE_UNITS = [0x12, 0x18, 0x29];
@@ -29,7 +29,7 @@ class Guard {
         this.link = new Link(bg.signals, bg.log);
         this.real = this._side(false);
         this.practice = null;
-        this.poller = new Poller(this.link, this.real.store, bg.log, () => ({ engine: !!this.real.checks.engine, load: !!this.real.checks.loadNow }));
+        this.poller = new Poller(this.link, this.real.store, bg.log, () => ({ engine: !!this.real.checks.engine, load: !!this.real.checks.fastNow }));
         this.faults = new Faults(this.link, bg.log, bg.dataDir, (fresh, first) => this._newFaults(fresh, first));
         this.banner = new ClusterBanner(bg.log);
         this.shown = {}; this.listeners = []; this.scanDone = 0; this.quickAt = 0; this.dirtyAt = 0;
@@ -43,7 +43,11 @@ class Guard {
             const rd = (f) => { try { const j = JSON.parse(fs.readFileSync(path.join(this.dir, f), 'utf8')); return Array.isArray(j) ? j : []; } catch (e) { return []; } };
             s.alerts = rd('alerts.json'); s.pulls = rd('pulls.json');
         }
-        s.checks = new Checks({ store: s.store, units: this.units, profile: this.profile, linkOk: (t) => demo || t - this.poller.lastOk < 8000 || this.faults.scanning,
+        const kf = path.join(this.dir, 'knock.json');
+        let seen; if (!demo) try { seen = JSON.parse(fs.readFileSync(kf, 'utf8')).total; } catch (e) { /* first run */ }
+        s.checks = new Checks({ skSeen: seen, skRow: () => (demo ? '' : this.knockLine(this.knocks()[0])),
+            onSk: (n) => { if (demo) return; this.log.info('pre-ignition counter ' + n + ': ' + JSON.stringify(this.knocks().slice(0, 5))); try { fs.writeFileSync(kf, JSON.stringify({ total: n, record: this.poller.record })); } catch (e) { this.log.warn('knock.json not saved: ' + e.message); } },
+            store: s.store, units: this.units, profile: this.profile, linkOk: (t) => demo || t - this.poller.lastOk < 8000 || this.faults.scanning,
             onAlert: (a) => this._alert(s, a), onClear: (id) => { const e = s.alerts.find((x) => x.id === id); if (e && !e.end) { e.end = Date.now(); this._save(s); } } });
         s.pull = new Pulls({ profile: this.profile, history: () => s.pulls, onPull: (p) => this._pull(s, p) });
         return s;
@@ -112,7 +116,7 @@ class Guard {
         const g = (k, a) => S.get(k, now, a || 1200), tq = g('torque'), rpm = g('busRpm', 1200);
         s.pull.feed(now, { rpm: rpm !== null ? rpm : g('rpm'), pedal: g('pedal'), gear: c.gear, torque: tq !== null ? tq : g('busTorque'), boost: c.boost(), tgt: c.boostTgt(),
             rail: g('rail'), railT: g('railTgt'), lam: g('lambda'), lamT: g('lambdaTgt'), iat: g('iat', 3000), retard: g('retard'), wg: g('wg'), thr: g('throttle'), baro: g('baro', 120000),
-            ign: IGN.every((k) => g(k) !== null) ? IGN.map((k) => g(k)) : null, speed: g('speed'), g: g('gLong'), out: c.outside() });
+            ign: IGN.every((k) => g(k) !== null) ? IGN.map((k) => g(k)) : null, speed: g('speed'), g: g('gLong'), out: c.outside(), at: S.at('boostAbs'), ignAt: S.at('ign1'), lag: c.lagNow, rpmB: g('rpm') });
         if (!s.traceAt || now - s.traceAt >= 200) {
             s.traceAt = now;
             s.trace.push([now, c.boost(), c.boostTgt()]);
@@ -131,6 +135,15 @@ class Guard {
         const up = now - c.running, still = !((this.real.store.get('speed', now, 5000) || 0) > 3), calm = !c.loadNow && !this.real.pull.recording;
         if (!calm || !this.link.up || !this.poller.probed || this.faults.scanning || this.get('autoScan') === false) return;
         if (this.scanDone !== c.running && ((still && up > 12000) || up > 180000)) { this.scanDone = c.running; this.quickAt = now; this.faults.scan().catch(() => {}); } else if (this.quickAt && now - this.quickAt > 180000) { this.quickAt = now; this.faults.quick(DRIVE_UNITS).catch((e) => this.log.warn('fault check: ' + (e && e.message || e))); }
+    }
+    knocks() { return this.poller && this.poller.record ? knockRecord(this.poller.record) : []; }
+    knockLine(k) { return k ? k.rpm + ' rpm, ' + k.load + ' % load, coolant ' + this.units.temp(k.cool) + ', intake ' + this.units.temp(k.iat) : ''; }
+    /** the Faults page's list: the engine's pre-ignition record on top, when it has one, then the fault codes */
+    faultRows() {
+        const n = this.real.checks.sk, K = this.knocks();
+        const head = n > 0 ? [{ unit: 'DME engine', addr: 0x12, code: 'record', text: 'Pre-ignition counter: ' + n + ' since the engine was new', active: false, sev: 0, ignore: true,
+            means: K.length ? 'Latest entries: ' + K.slice(0, 3).map((k) => this.knockLine(k)).join('. ') + '.' : 'The engine gives no details of them.', action: 'Not a fault code. What matters is whether the number goes up.' }] : [];
+        return head.concat(this.faults.list);
     }
     scanNow() { return this.faults.scan(); }
 

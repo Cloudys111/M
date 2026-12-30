@@ -23,7 +23,12 @@ class Poller {
     constructor(link, store, log, state) {
         this.link = link; this.store = store; this.log = log; this.state = state;
         this.use = {}; this.last = {}; this.probed = false; this.stopped = false; this.busy = null;
-        this.lastOk = 0; this.missing = []; this.progress = 0; this.failed = {};
+        this.lastOk = 0; this.missing = []; this.progress = 0; this.failed = {}; this.record = null; this.fast = [];
+    }
+    /** boost readings a second while pulling: the middle gap of the last ones; null while there are too few */
+    rate() {
+        const g = this.fast.slice(1).map((t, i) => t - this.fast[i]).filter((x) => x < 4000).sort((a, b) => a - b);
+        return g.length >= 5 ? 1000 / Math.max(1, g[Math.floor(g.length / 2)]) : null;
     }
     start() { this._run().catch((e) => this.log.error('reader: ' + (e && e.stack || e))); }
     stop() { this.stopped = true; }
@@ -109,6 +114,8 @@ class Poller {
     _put(key, d, data) {
         const now = Date.now(), v = decode(d, data);
         if (v === null) return;
+        if (d.own) this.record = data.slice();
+        if (key === 'boostAbs' && this.state().load) { this.fast.push(now); while (this.fast.length > 30) this.fast.shift(); }
         if (key === 'egsGear') { this.store.set('eGear', EGS_GEAR[v] || 0, now); return; }
         this.store.set(key, v, now);
         if (key === 'egsIn') { const o = num(data, 2, 's16'); if (o !== null) this.store.set('egsOut', o, now); }

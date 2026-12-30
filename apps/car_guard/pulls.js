@@ -41,7 +41,7 @@ class Pulls {
         const c = this.cur;
         if (!c) return;
         if (x.gear !== c.gear) { c.gear = x.gear; c.gearT = t; }
-        c.pts.push(Object.assign({ t: t - c.t0, shift: t - c.gearT < 500 && t - c.t0 > 500 }, x));
+        c.pts.push(Object.assign({ t: t - c.t0, shift: (t - c.gearT < (this.o.profile().cut ? 900 : 500) && t - c.t0 > 500) || !!x.lag }, x));
         if (c.pts.length > 400) { this.cur = null; this.finish(c, t); }
     }
     reset() { this.cur = null; this.lowSince = 0; }
@@ -65,20 +65,26 @@ class Pulls {
             fullBoost: pts.filter(up).length >= 7, fullPower: maxRpm > 5200 && (Number(gear) || 3) >= 2,
         };
         // the steady part above 3,000 rpm: wanted against got
-        const both = pts.filter((q) => up(q) && num(q.boost) && num(q.tgt) && q.tgt > 0.4);
-        r.under = both.length >= 5 ? median(both.map((q) => q.tgt - q.boost)) : null;
-        r.railDrop = max(pts.filter((q) => num(q.rail) && num(q.railT)).map((q) => q.railT - q.rail).filter(num));
-        r.lean = max(pts.filter((q) => up(q) && num(q.lam) && num(q.lamT)).map((q) => q.lam - q.lamT));
+        // only separate readings count (between two, the last one is still in the store), and not while boost builds
+        let was = 0;
+        const own = pts.filter((q) => { const n = q.at !== undefined && q.at !== was; was = q.at; return n; });
+        const both = own.filter((q, i) => up(q) && num(q.boost) && num(q.tgt) && q.tgt > 0.4 && q.t > 1000 && i > 0 && num(own[i - 1].boost) && q.boost - own[i - 1].boost < 0.07 && own[i - 1].boost - q.boost < 0.2);
+        const second = (a) => { const s = a.filter(num).sort((x, y) => y - x); return s.length > 1 ? s[1] : null; };
+        r.reads = own.length;
+        r.under = both.length >= 3 ? median(both.map((q) => q.tgt - q.boost)) : null;
+        r.railDrop = second(own.filter((q) => num(q.rail) && num(q.railT)).map((q) => q.railT - q.rail));
+        r.lean = second(own.filter((q) => up(q) && num(q.lam) && num(q.lamT) && q.tgt > 0.4 && q.boost > 0.35).map((q) => q.lam - q.lamT));
         r.wg = mean(col('wg', up));
         const th = col('thr', up); r.thrMin = th.length ? min(th) / Math.max(1, max(th)) : null;
-        const ig = pts.filter((q) => up(q) && q.ign).map((q) => q.ign);
+        let igWas = 0;
+        const ig = pts.filter((q) => { const n = q.ignAt !== igWas; igWas = q.ignAt; return n && up(q) && q.ign && q.t > 900; }).map((q) => q.ign);
         r.cyl = null;
         if (ig.length >= 3) {
-            const avg = IGN.map((k, i) => mean(ig.map((g) => g[i]))), m = median(avg), w = avg.indexOf(min(avg));
+            const avg = IGN.map((k, i) => median(ig.map((g) => g[i]))), m = median(avg), w = avg.indexOf(min(avg));
             if (m - avg[w] >= 3) r.cyl = { n: w + 1, deg: m - avg[w] };
         }
         r.road = this._road(pts, p, Number(gear));
-        r.curve = this._curve(pts);
+        r.curve = this._curve(own.filter((q) => String(q.gear || 0) === gear));
         Object.assign(r, judge(r, p, this.o.history()));
         this.o.onPull(r);
         return r;
@@ -95,9 +101,10 @@ class Pulls {
     }
     _curve(pts) {
         const n = Math.min(60, pts.length), out = [];
+        pts = pts.slice().sort((a, b) => a.rpm - b.rpm);
         for (let i = 0; i < n; i++) {
             const q = pts[Math.floor(i * (pts.length - 1) / Math.max(1, n - 1))], r1 = (v, k) => (num(v) ? Math.round(v * k) / k : null);
-            out.push([Math.round(q.rpm), r1(q.boost, 1000), r1(q.tgt, 1000), r1(q.torque, 1), r1(q.t, 1)]);
+            out.push([Math.round(num(q.rpmB) ? q.rpmB : q.rpm), r1(q.boost, 1000), r1(q.tgt, 1000), r1(q.torque, 1), r1(q.t, 1)]);
         }
         return out;
     }
@@ -116,7 +123,9 @@ function judge(r, p, history) {
     const air = airOf(r);
     const w = { boost: [p.boost[0], p.boost[1]], tq: [p.tq[0] * air, p.tq[1]], hp: [p.hp[0] * air, p.hp[1]] };
     const cmp = (k, use) => { const v = r[k]; out.rows[k] = !num(v) ? 'none' : !use ? 'na' : v < w[k][0] * 0.99 ? 'low' : v > w[k][1] * 1.03 ? 'high' : 'ok'; return out.rows[k]; };
-    const b = cmp('boost', r.fullBoost), tq = cmp('tq', r.fullBoost), hp = cmp('hp', r.fullPower);
+    // torque held back in 1st gear on purpose: boost, torque and power say nothing there
+    const held = p.limit1 && r.gear === 1;
+    const b = cmp('boost', r.fullBoost && !held), tq = cmp('tq', r.fullBoost && !held), hp = cmp('hp', r.fullPower && !held);
     out.want = w;
     // against this car's own normal pulls
     const own = history.filter((h) => h.key === r.key && h.verdict === 'ok' && h.fullPower && num(h.hp)).slice(0, 12).map((h) => h.hp / airOf(h) * air);       // (each brought to today's air first)
@@ -144,7 +153,7 @@ function judge(r, p, history) {
         out.verdict = 'low';
         out.head = lost > 0.08 && b !== 'low' && hp !== 'low' && tq !== 'low' ? 'Down ' + Math.round(lost * 100) + ' % on your usual' : [b === 'low' && 'Boost', tq === 'low' && 'torque', hp === 'low' && 'power'].filter(Boolean).join(', ') + ' below normal';
         out.head = out.head[0].toUpperCase() + out.head.slice(1);
-    } else if (real) { out.verdict = 'watch'; out.head = 'Power is normal, but look at this'; } else out.head = r.fullPower ? 'Normal for this setup' : 'Boost and torque normal';
+    } else if (real) { out.verdict = 'watch'; out.head = 'Power is normal, but look at this'; } else out.head = held ? '1st gear: torque is limited, not judged' : r.fullPower ? 'Normal for this setup' : 'Boost and torque normal';
     return out;
 }
 module.exports = { Pulls, judge, airOf };

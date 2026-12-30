@@ -31,11 +31,15 @@ function profile(get) {
         boost: w[0].map((x) => x / PSI),                       // bar
         hp: w[1], tq: w[2].map((x) => x / LBFT),               // hp, Nm
         weight: Number(get('weight')) || 1900,
+        // what these do on purpose, so it isn't taken for a fault (checks.js, pulls.js)
+        burbles: !!get('burbles'), antilag: !!get('antilag'), cooling: get('cooling') === 'sport', cut: !!get('shiftCut'), limit1: !!get('limit1'),
         ethanolMap: map === 'e30' || map === 'e50',
         title: mhd === 'stock' ? 'Stock engine map' : NAME.mhd[mhd] + ', ' + NAME.fuel[map] + ' map',
     };
 }
 
+/** the extras that are on, in words */
+function extras(p) { return [p.burbles && 'burbles', p.antilag && 'anti-lag', p.cooling && 'sport cooling', p.cut && 'ignition cut shifts', p.limit1 && '1st gear torque limit'].filter(Boolean); }
 /** Settings that don't belong together: [{ id, sev, title, detail, causes, action }] */
 function conflicts(p) {
     const out = [];
@@ -50,4 +54,4 @@ function conflicts(p) {
         action: 'Expect flat spots until the gearbox is flashed too.' });
     return out;
 }
-module.exports = { profile, conflicts, NAME, PSI, HP_W, LBFT, OCT };
+module.exports = { extras, profile, conflicts, NAME, PSI, HP_W, LBFT, OCT };
